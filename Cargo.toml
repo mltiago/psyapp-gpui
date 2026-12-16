@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "crates/psyapp-core"]
+
 [package]
 name = "psyapp-gpui"
 version = "0.1.0"
@@ -5,3 +8,5 @@ edition = "2021"
 
 [dependencies]
 gpui-kit = "0.12"
+jiff = "0.2"
+psyapp-core = { path = "crates/psyapp-core" }

@@ -22,20 +22,20 @@
 
 ## 2. Deployment Topology
 
-- **Modo Solo (Dispositivo único):** 100% offline/local, full encrypted DB.
-- **Modo com Servidor (Client-server):** central server + desktop `gpui-kit` clients with offline/sync.
+- **Solo Mode (Single Device):** 100% offline/local, full encrypted DB.
+- **Server Mode (Client-server):** central server + desktop `gpui-kit` clients with offline/sync.
 - **Boundary:** UI (`gpui-kit`) talks only to a unified repository/service trait, never directly to SQLite or HTTP.
 
 ## 3. Security Model (Unified Zero-Knowledge)
 
 - Client derives master key (`argon2`) and encrypts clinical data locally (`SQLCipher` + `AES-256-GCM`).
 - Server (in Client-server mode) is blind to clinical text: stores only encrypted envelopes + minimal structural metadata (scheduling/billing).
-- **Google Calendar:** receives only time slot + generic/customizable title (e.g. `"Atendimento"`), never `Client` identity or clinical data.
+- **Google Calendar:** receives only time slot + generic/customizable title (e.g. `"Appointment"`), never `Client` identity or clinical data.
 
 ## 4. Domain Scope (v1)
 
 - Canonical term: `Client` (UI label configurable in Preferences).
-- Modules: `Clients`, `Agenda` (Google Calendar compatible), `Prontuário / Evolução`, `Laudos / Anexos` (immutable), `Financeiro`.
+- Modules: `Clients`, `Schedule` (Google Calendar compatible), `Records / Progress Notes`, `Reports / Attachments` (immutable), `Billing`.
 - Out of scope (v1): Telehealth, Patient Portal.
 
 ## 5. Modularity

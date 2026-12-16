@@ -15,4 +15,4 @@ Start here to understand the repository structure, locked architecture, and curr
 ### Current State
 - **Stage:** `03-implementation` (TDD)
 - **Completed:** `01-discovery` and `02-architecture` (`references/architecture.md` locked, `cargo check` passes)
-- **Code:** Initial `gpui-kit` navigation shell in `src/main.rs` covering `Agenda`, `Clients`, `Prontuário`, `Laudos`, `Financeiro`, and `Configurações`.
+- **Code:** Initial `gpui-kit` navigation shell in `src/main.rs` covering `Schedule`, `Clients`, `Records`, `Reports`, `Billing`, and `Settings`.

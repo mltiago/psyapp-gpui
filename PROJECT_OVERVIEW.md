@@ -12,12 +12,12 @@
   - `02-architecture`: Core stack, security model, deployment topology, and v1 domain scope locked in `references/architecture.md`. `Cargo.toml` initialized with `gpui-kit = "0.12"` and `cargo check` passes.
 - **Current Code (`src/main.rs`):**
   - Initial `gpui-kit` application shell with sidebar navigation for the 6 core sections:
-    - **Agenda** (scheduling, recurrence, generic Google Calendar sync)
+    - **Schedule** (appointments, recurrence, generic Google Calendar sync)
     - **Clients** (canonical term `Client`, emergency contacts, history)
-    - **Prontuário** (session evolution & encrypted clinical notes)
-    - **Laudos** (immutable reports & AES-256-GCM encrypted attachments)
-    - **Financeiro** (per-session or package payment tracking)
-    - **Configurações** (Solo/Server mode, language, regional profile e.g. CFP, keys)
+    - **Records** (session progress notes & encrypted clinical records)
+    - **Reports** (immutable reports & encrypted attachments)
+    - **Billing** (per-session or package payment tracking)
+    - **Settings** (Solo/Server mode, language, regional profile, keys)
 - **Next Step:** Implement domain, persistence, zero-knowledge crypto, and UI features test-first (`cargo test`) under `stages/03-implementation/CONTEXT.md`.
 
 ---
@@ -73,10 +73,10 @@ psyapp-gpui/
 ### Security Model (Unified Zero-Knowledge)
 - Client derives the master key (`argon2`) and encrypts clinical data locally (`SQLCipher` + `AES-256-GCM`).
 - In Client-Server mode, the server is blind to clinical text (stores only encrypted envelopes + minimal structural metadata for scheduling/billing).
-- **Google Calendar:** Receives only time slots and a generic/customizable title (e.g. `"Atendimento"`), never `Client` identity or clinical data.
+- **Google Calendar:** Receives only time slots and a generic/customizable title (e.g. `"Appointment"`), never `Client` identity or clinical data.
 
 ### Domain Scope (v1)
 - **Canonical Term:** `Client` (UI label configurable in Preferences).
-- **In Scope:** `Clients`, `Agenda`, `Prontuário / Evolução`, `Laudos / Anexos` (immutable), `Financeiro`.
+- **In Scope:** `Clients`, `Schedule`, `Records / Progress Notes`, `Reports / Attachments` (immutable), `Billing`.
 - **Out of Scope (v1):** Telehealth, Patient Portal.
 - **Modularity:** No dynamic executable plugins; declarative regional/professional rules (CFP, currency, language, retention) and editable Markdown/structured clinical templates; mandatory language selection on first start.

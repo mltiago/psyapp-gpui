@@ -18,12 +18,12 @@ enum NavSection {
 impl NavSection {
     fn label(self) -> &'static str {
         match self {
-            Self::Agenda => "Agenda",
-            Self::Clients => "Clientes",
-            Self::Records => "Prontuário",
-            Self::Reports => "Laudos",
-            Self::Finance => "Financeiro",
-            Self::Settings => "Configurações",
+            Self::Agenda => "Schedule",
+            Self::Clients => "Clients",
+            Self::Records => "Records",
+            Self::Reports => "Reports",
+            Self::Finance => "Billing",
+            Self::Settings => "Settings",
         }
     }
 
@@ -40,12 +40,12 @@ impl NavSection {
 
     fn description(self) -> &'static str {
         match self {
-            Self::Agenda => "Horários, recorrência e sincronização genérica com Google Calendar.",
-            Self::Clients => "Cadastro de Clients, contatos de emergência e histórico.",
-            Self::Records => "Evolução de sessões e notas clínicas criptografadas.",
-            Self::Reports => "Laudos imutáveis e anexos criptografados (AES-256-GCM).",
-            Self::Finance => "Controle de pagamentos por sessão ou pacote.",
-            Self::Settings => "Modo Solo / Servidor, idioma, perfil regional (CFP) e chaves.",
+            Self::Agenda => "Appointments, recurrence, and generic Google Calendar sync.",
+            Self::Clients => "Client directory, emergency contacts, and history.",
+            Self::Records => "Session progress notes and encrypted clinical records.",
+            Self::Reports => "Immutable reports and encrypted attachments (AES-256-GCM / ChaCha20-Poly1305).",
+            Self::Finance => "Per-session or package payment tracking.",
+            Self::Settings => "Solo / Server mode, language, regional profile, and keys.",
         }
     }
 }
@@ -144,7 +144,7 @@ impl Render for PsyAppShell {
                             .border_color(theme.border)
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Modo Solo · Zero-Knowledge"),
+                            .child("Solo Mode · Zero-Knowledge"),
                     ),
             )
             .child(
