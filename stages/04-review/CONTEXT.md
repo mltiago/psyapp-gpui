@@ -1,17 +1,28 @@
-# Stage 04 — Review
+# 04-review — Architecture, Security & Verification Audit
+
+One job: audit implementation and Anneal verification receipts against Layer 3 invariants before sign-off.
 
 ## Inputs
-- `stages/03-implementation/TESTS.md` — passing test report
-- `references/architecture.md` — locked bedrock
+- Working (this run): `stages/03-implementation/check.md`
+- Reference (every run): `references/architecture.md`
+- Reference (every run): `references/complementary-stack.md`
+- Reference (every run): `references/anneal-verification.md`
 
-## Skill
-`code-review` — load via `skill_view(name='code-review')`
+Do NOT load: `stages/01-discovery/`, `_archive/`, or raw build logs outside `target/anneal/`.
 
-## Transformation
-Review implementation against `references/architecture.md` constraints, security model, and code quality.
+## Skills
+- `code-review`
+- `boundary-audit` (for Anneal specification & Receipt v3 auditing)
+
+## Process
+1. Verify `stages/03-implementation/check.md` begins with `pass`.
+2. Audit `crates/psyapp-core` for Anneal Profile v1 compliance (zero normal deps, no `unsafe` without explicit `Specs.safety`, no weakened specs).
+3. If `target/anneal/psyapp-core-receipt.json` exists, inspect Receipt v3 `verdict`, `assumptions`, `excluded_items`, and `elaboration_sandbox`.
+4. Audit Zero-Knowledge boundaries (Tier 1 vs Tier 2 separation, no client PII in Google Calendar payloads, no WebView deps).
+5. Write findings and sign-off status to `stages/04-review/REVIEW.md`.
 
 ## Outputs
-- `stages/04-review/REVIEW.md` — review findings & sign-off
+- `stages/04-review/REVIEW.md`
 
 ## Check
-- No unresolved critical/high findings; human sign-off.
+Zero unresolved critical/high findings in `stages/04-review/REVIEW.md`, `bash _tools/verify.sh` exits `0`, and human sign-off recorded.

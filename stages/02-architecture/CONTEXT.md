@@ -1,19 +1,31 @@
-# Stage 02 — Architecture & Spec
+# 02-architecture — Lock Bedrock & Workspace Boundaries
+
+One job: turn discovery decisions into locked Layer 3 references and a compiling Rust/Cargo workspace.
 
 ## Inputs
-- `stages/01-discovery/decisions.md` — approved discovery decisions
+- Working (this run): `stages/01-discovery/decisions.md`
+- Reference (every run): `references/architecture.md`
+- Reference (every run): `references/complementary-stack.md`
+- Reference (every run): `references/anneal-verification.md`
 
-## Skill
-`to-spec` — load via `skill_view(name='to-spec')`
-`gpui-kit-design-guides` — load via `skill_view(name='gpui-kit-design-guides')` (for UI/layout spec)
+Do NOT load: `_archive/`, `stages/03-implementation/`, or `stages/04-review/`.
 
-## Transformation
-Lock the bedrock in `references/architecture.md`, create `references/domain.md` and `references/security.md` if needed, and scaffold the Rust/Cargo workspace with `gpui-kit`.
+## Skills
+- `to-spec`
+- `to-tickets`
+- `gpui-kit-design-guides`
+
+## Process
+1. Lock crate boundaries, zero-knowledge security model, and approved crates in `references/architecture.md` and `references/complementary-stack.md`.
+2. Lock Anneal Profile v1 isolation rules in `references/anneal-verification.md`.
+3. Scaffold or update `Cargo.toml`, `crates/psyapp-core`, and the minimal `gpui-kit` shell in `src/main.rs`.
+4. Run `bash _tools/verify.sh` from the workspace root.
 
 ## Outputs
-- Updated `references/architecture.md` (locked)
-- `Cargo.toml` + minimal `gpui-kit` hello-world binary
+- `references/architecture.md` (locked)
+- `references/complementary-stack.md` (locked)
+- `references/anneal-verification.md` (locked)
+- `Cargo.toml`, `crates/psyapp-core/`, `src/main.rs`
 
 ## Check
-- `cargo check` passes.
-- `python3 -I _tools/links.py` passes.
+`bash _tools/verify.sh` exits `0` (`python3 -I _tools/links.py`, `cargo test -p psyapp-core`, and `cargo clippy -p psyapp-core` all pass) and human approves locking Layer 3.

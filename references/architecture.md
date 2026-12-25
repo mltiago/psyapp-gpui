@@ -1,46 +1,51 @@
-# Architecture — PsyApp (gpui-kit)
+# Architecture — PsyApp (`psyapp-gpui`)
 
-> Status: **Locked (`02-architecture`)**. Decisions from `stages/01-discovery/decisions.md`.
+> Status: **Locked (`02-architecture`, reconciled for ICM + Anneal)**. Decisions originate in [stages/01-discovery/decisions.md](../stages/01-discovery/decisions.md).
 
-## 1. Core Stack
+## 1. Workspace & Crate Topology (Anneal MIR Isolation)
 
-- **UI:** `gpui-kit` (Rust + GPUI, native desktop, no webview).
-- **Persistence & Zero-Knowledge:**
-  - `rusqlite` (`bundled-sqlcipher`) — encrypted local SQLite.
-  - `argon2` — master key derivation.
-  - `aes-gcm` — attachment & sync envelope encryption.
-  - `zeroize` — memory zeroization for keys/secrets.
-- **Domain, Scheduling & Finance:**
-  - `uuid` (v7) — time-ordered IDs for Solo → Server migration.
-  - `chrono` — scheduling, recurrence, timezones.
-  - `rust_decimal` — exact financial arithmetic.
-  - `serde` + `serde_json` / `toml` — declarative profiles & sync payloads.
-- **Network & Integrations:**
-  - `reqwest` + `tokio` — HTTP/TLS client (Server mode & Google Calendar API).
-  - `oauth2` — OAuth2 PKCE for Google Calendar.
-- **Supply-Chain:** `cargo-audit`, `cargo-deny`.
+PsyApp separates pure verifiable domain rules from I/O, crypto, PDF generation, and UI:
 
-## 2. Deployment Topology
+```text
+psyapp-gpui (root binary — gpui-kit UI & application shell)
+  ├── psyapp-core     (pure, zero-dependency domain kernel — Anneal Profile v1 verified)
+  ├── psyapp-storage  (Phase 2 adapter — SQLCipher, Argon2id, ChaCha20-Poly1305, keyring, sync)
+  └── psyapp-docs     (Phase 3 adapter — embedded Typst PDF generation for Reports & Billing)
+```
 
-- **Solo Mode (Single Device):** 100% offline/local, full encrypted DB.
-- **Server Mode (Client-server):** central server + desktop `gpui-kit` clients with offline/sync.
-- **Boundary:** UI (`gpui-kit`) talks only to a unified repository/service trait, never directly to SQLite or HTTP.
+### Architectural Boundaries (Non-Negotiable)
+1. **Zero WebView / Browser Runtimes:** No `webview`, `wry`, `tauri`, `cef`, or headless browser dependencies anywhere in the workspace.
+2. **Pure Core (`crates/psyapp-core`):** Zero normal or build dependencies, zero async runtimes, zero FFI, zero UI crates. All timestamps cross the core boundary as integer Unix epochs (`i64`); all money crosses as integer cents (`i64`). See [anneal-verification.md](anneal-verification.md).
+3. **UI Boundary:** `gpui-kit` views communicate exclusively through repository/service traits — never directly with SQLite, OS keyring, or HTTP.
 
-## 3. Security Model (Unified Zero-Knowledge)
+## 2. Core Stack (Reconciled)
 
-- Client derives master key (`argon2`) and encrypts clinical data locally (`SQLCipher` + `AES-256-GCM`).
-- Server (in Client-server mode) is blind to clinical text: stores only encrypted envelopes + minimal structural metadata (scheduling/billing).
-- **Google Calendar:** receives only time slot + generic/customizable title (e.g. `"Appointment"`), never `Client` identity or clinical data.
+Full crate matrix and feature flags live in [complementary-stack.md](complementary-stack.md).
 
-## 4. Domain Scope (v1)
+- **UI:** `gpui-kit` (Rust + GPUI, native desktop).
+- **Domain & Time:** `psyapp-core` (pure integer epochs & cents) + `jiff` at the adapter/UI boundary for timezone-aware recurrence and DST-safe conversions + `uuid` (v7) for time-ordered IDs.
+- **Persistence & Zero-Knowledge (Adapters):** `rusqlite` (`bundled-sqlcipher`), `keyring`, `argon2` (Argon2id), `chacha20poly1305` (AEAD envelopes), `zeroize`.
+- **Documents (Adapters):** `typst` (embedded library) with versioned `.typ` templates fed by typed JSON/dictionary bindings.
+- **Network & Integrations (Adapters):** `reqwest` + `tokio`, `oauth2` (PKCE for Google Calendar).
+- **Verification & Supply-Chain:** `proptest`, `cargo-anneal` (Lean 4 formal verification), `cargo-nextest`, `cargo-clippy`, `cargo-audit`, `cargo-deny`.
 
-- Canonical term: `Client` (UI label configurable in Preferences).
-- Modules: `Clients`, `Schedule` (Google Calendar compatible), `Records / Progress Notes`, `Reports / Attachments` (immutable), `Billing`.
-- Out of scope (v1): Telehealth, Patient Portal.
+## 3. Deployment Topology
 
-## 5. Modularity
+- **Solo Mode (Single Device):** 100% offline/local with full encrypted SQLCipher database.
+- **Server Mode (Client-Server):** Central server + desktop `gpui-kit` clients with offline/sync (migration from Solo preserves full history because clinical payloads are already encrypted at the client).
 
-- **No dynamic executable plugins** (avoids arbitrary code execution vector).
-- **Declarative regional/professional rules** (CFP, currency, language, retention) as validated data/config.
-- **Clinical templates** in editable Markdown/structured text.
-- **Mandatory language selection** on first start.
+## 4. Security Model (Unified Two-Tier Zero-Knowledge)
+
+- **Tier 1 (Database-Level):** Local SQLite encrypted via `SQLCipher`; master key stored in the OS keyring (`keyring`).
+- **Tier 2 (Record-Level Envelope Encryption):** Clinician Master Key derived via `Argon2id` encrypts clinical notes (`Records`) and draft/final `Reports` with `ChaCha20-Poly1305` before storage or sync.
+- **Role Isolation:** Reception/administrative roles may access Tier 1 scheduling and billing metadata, never Tier 2 clinical blobs (enforced in `psyapp_core::access`).
+- **Blind Server:** In Server mode, the server stores only encrypted envelopes + minimal structural metadata.
+- **Google Calendar Privacy:** Sends only time slot + generic/customizable title (e.g., `"Appointment"`), never `Client` identity or clinical data.
+
+## 5. Domain Scope (v1) & Modularity
+
+- **Canonical Term:** `Client` (UI label configurable in Preferences).
+- **In-Scope Modules:** `Schedule`, `Clients`, `Records`, `Reports` (immutable), `Billing`, `Settings`.
+- **Out of Scope (v1):** Telehealth, Patient Portal.
+- **No Dynamic Executable Plugins:** Eliminates arbitrary code execution in a zero-knowledge client.
+- **Declarative Profiles & Templates:** Regional/professional rules (CFP, currency, language, retention) as validated data/config; clinical templates in editable Markdown/structured text; mandatory language selection on first start.

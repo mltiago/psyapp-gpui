@@ -1,40 +1,48 @@
-# AGENTS.md — PsyApp (gpui-kit)
+# AGENTS.md — PsyApp (`psyapp-gpui`)
 
-PsyApp rebuilt from zero with **gpui-kit** (Rust + GPUI) and **ICM** (Interpretable Context Methodology).
+Native desktop clinical and practice management app for psychologists, built in **Rust** with **`gpui-kit`** (no webview), structured with **ICM (Interpretable Context Methodology)**, and verified with **Google Anneal (`cargo-anneal`)**.
 
 ## ICM Layers
 
-```
-Layer 0  this file (AGENTS.md)          — identity, doc map, skill map
-Layer 1  CONTEXT.md                     — current stage, status, task routing
-Layer 2  stages/<phase>/CONTEXT.md      — phase contracts (inputs / skill / outputs / check)
-Layer 3  references/*.md                — bedrock (architecture, domain, security — locked per stage)
-Layer 4  src/ & stage artifacts         — working code and outputs
+```text
+Layer 0  AGENTS.md                     — identity, doc map, skill map (this file)
+Layer 1  CONTEXT.md                    — active stage, crate map, status, routing
+Layer 2  stages/<phase>/CONTEXT.md     — stage contracts (Inputs / Process / Outputs / Check)
+Layer 3  references/*.md               — locked bedrock (architecture, stack, Anneal spec)
+Layer 4  crates/, src/, stage outputs  — working code, proofs, and run artifacts
 ```
 
 ## Doc Map
 
 | Read when | File |
 |-----------|------|
-| Entering the repo | `AGENTS.md` |
-| Checking current stage & routing | `CONTEXT.md` |
+| Checking active stage & crate map | [CONTEXT.md](CONTEXT.md) |
 | Executing a stage | `stages/<phase>/CONTEXT.md` |
-| Checking locked architecture | `references/architecture.md` |
-| Validating workspace links | `_tools/links.py` |
+| Checking locked architecture & security | [references/architecture.md](references/architecture.md) |
+| Checking approved crates & guardrails | [references/complementary-stack.md](references/complementary-stack.md) |
+| Writing or auditing Anneal proofs | [references/anneal-verification.md](references/anneal-verification.md) |
+| Running the full agent verification gate | `_tools/verify.sh` |
+| Validating workspace links only | `_tools/links.py` |
 
 ## Skill Map
 
-| Stage | Skill | When to load |
-|-------|-------|--------------|
+| Stage / Task | Skills | When to load |
+|--------------|--------|--------------|
 | `01-discovery` | `grill-me`, `wayfinder` | Stress-test requirements & map decisions |
-| `02-architecture` | `to-spec`, `to-tickets`, `gpui-kit-design-guides` | Lock bedrock in `references/` & break into tickets |
-| `03-implementation` | `tdd`, `gpui-kit`, `gpui-kit-design-guides` | Test-first implementation in Rust + `gpui-kit` |
-| `04-review` | `code-review` | Post-implementation review |
+| `02-architecture` | `to-spec`, `to-tickets`, `gpui-kit-design-guides` | Lock bedrock in `references/` & define boundaries |
+| `03-implementation` | `tdd`, `gpui-kit`, `gpui-kit-design-guides`, `cargo-anneal` | Test-first Rust + `gpui-kit` + formal verification |
+| `04-review` | `code-review`, `boundary-audit` | Post-implementation & verification boundary audit |
+
+## Guardrails
+
+- **One home per fact:** Never duplicate architecture, status, or rules across files; link to the canonical file.
+- **Keep step context small (< ~8,000 tokens):** Load only the files listed under `## Inputs` in the active stage's `CONTEXT.md`.
+- **Anneal MIR isolation:** Keep `crates/psyapp-core` free of normal/build dependencies, async runtimes, FFI, and UI crates.
 
 ## Walk Test
 
 Any agent with no prior memory must be able to:
-1. Read `AGENTS.md` → `CONTEXT.md`
-2. Identify the active stage and its `stages/<phase>/CONTEXT.md`
-3. Load the named skill and execute within constraints
-4. Run `python3 -I _tools/links.py` to verify workspace integrity
+1. Read `AGENTS.md` → [CONTEXT.md](CONTEXT.md)
+2. Open the active stage contract in `stages/<phase>/CONTEXT.md`
+3. Load only its declared `Inputs` and named skills
+4. Run `bash _tools/verify.sh` (which runs `python3 -I _tools/links.py`, tests, clippy, and Anneal when available)

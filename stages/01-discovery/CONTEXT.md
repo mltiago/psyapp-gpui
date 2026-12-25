@@ -1,22 +1,23 @@
-# Stage 01 — Discovery
+# 01-discovery — Resolve Fundamental Decisions
+
+One job: stress-test requirements and record locked product/architecture decisions before design.
 
 ## Inputs
-- `CONTEXT.md` — current state
-- `references/architecture.md` — open fundamental decisions
+- Reference (every run): `CONTEXT.md`
+- Reference (every run): `references/architecture.md`
 
-## Skill
-`grill-me` — load via `skill_view(name='grill-me')` (or `wayfinder` for broader mapping)
+Do NOT load: `src/`, `crates/`, other stages' contracts, or `_archive/`.
 
-## Transformation
-Stress-test and define the fundamental concepts of PsyApp from scratch:
-- Core domain entities & boundaries
-- Security & persistence model
-- Deployment topology
-- `gpui-kit` UI structure & shell
+## Skills
+- `grill-me` (or `wayfinder` for broader decision mapping)
+
+## Process
+1. Identify unresolved domain, security, deployment, and UI scope questions.
+2. Stress-test each decision with the human owner until unambiguous.
+3. Write resolved decisions to `stages/01-discovery/decisions.md`.
 
 ## Outputs
-- `stages/01-discovery/decisions.md` — resolved architectural decisions
+- `stages/01-discovery/decisions.md`
 
 ## Check
-- Every open decision in `references/architecture.md` has a documented answer in `stages/01-discovery/decisions.md`.
-- Human approval before advancing `CONTEXT.md` to `02-architecture`.
+Human confirms every open architectural/domain decision has an explicit answer in `stages/01-discovery/decisions.md` before advancing `CONTEXT.md` to `02-architecture`.

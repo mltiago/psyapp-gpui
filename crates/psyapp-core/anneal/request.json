@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../src",
+    "crate_root": "lib.rs",
+    "crate_name": "psyapp_core",
+    "edition": "2021",
+    "source_files": [
+      "lib.rs",
+      "money.rs",
+      "schedule.rs",
+      "access.rs"
+    ]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "access::can_access_raw",
+      "schedule::slots_overlap",
+      "money::is_non_negative_cents"
+    ]
+  },
+  "proof": {
+    "source_root": "proof",
+    "sources": [
+      {
+        "module": "Spec",
+        "path": "Spec.lean",
+        "role": "specification"
+      },
+      {
+        "module": "Proof",
+        "path": "Proof.lean",
+        "role": "proof"
+      }
+    ]
+  }
+}

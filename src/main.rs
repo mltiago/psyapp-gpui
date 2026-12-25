@@ -161,13 +161,13 @@ impl Render for PsyAppShell {
                         div()
                             .text_sm()
                             .font_medium()
-                            .child(format!("{} — pronto para implementação", active.label())),
+                            .child(format!("{} — ready for implementation", active.label())),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Selecione um módulo na barra lateral para navegar."),
+                            .child("Select a module in the sidebar to navigate."),
                     ),
             );
 
