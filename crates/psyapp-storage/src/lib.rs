@@ -9,6 +9,7 @@
 
 pub mod audit;
 pub mod backup;
+pub mod calendar;
 pub mod crypto;
 pub mod sqlite;
 pub mod vault;
@@ -22,6 +23,7 @@ use psyapp_core::{
 
 pub use audit::{AuditAction, AuditEvent};
 pub use backup::{BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_SALT_LEN, open_backup, seal_backup};
+pub use calendar::{CalendarPrivacyMode, build_calendar_event_title};
 pub use crypto::{ClinicianKey, CryptoError, EncryptedEnvelope, KEY_LEN, NONCE_LEN};
 pub use sqlite::SqlCipherStore;
 pub use vault::{KeyVault, MemoryVault, derive_workspace_keys};
@@ -650,5 +652,25 @@ mod tests {
         assert_eq!(events[1].target_id, 1);
         assert_eq!(events[2].actor_role, Role::Reception);
         assert_eq!(events[2].action.label(), "appointment_upserted");
+    }
+
+    #[test]
+    fn calendar_event_title_respects_privacy_modes() {
+        assert_eq!(
+            build_calendar_event_title(CalendarPrivacyMode::Anonymous, "Ana Costa", "Appointment"),
+            "Appointment"
+        );
+        assert_eq!(
+            build_calendar_event_title(
+                CalendarPrivacyMode::InitialsOnly,
+                "Ana Costa",
+                "Appointment"
+            ),
+            "A.C."
+        );
+        assert_eq!(
+            build_calendar_event_title(CalendarPrivacyMode::InitialsOnly, "   ", "Atendimento"),
+            "Atendimento"
+        );
     }
 }

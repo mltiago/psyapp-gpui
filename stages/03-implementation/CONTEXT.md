@@ -5,6 +5,7 @@ One job: implement PsyApp features test-first (`psyapp-core` → adapters → `g
 ## Inputs
 - Reference (every run): `references/architecture.md`
 - Reference (every run): `references/complementary-stack.md`
+- Reference (every run): `references/design-system.md`
 - Reference (every run): `references/anneal-verification.md`
 - Working (this run): `crates/psyapp-core/src/lib.rs`
 - Working (this run): `src/main.rs`

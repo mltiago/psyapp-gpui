@@ -20,6 +20,7 @@ Layer 4  crates/, src/, stage outputs  — working code, proofs, and run artifac
 | Executing a stage | `stages/<phase>/CONTEXT.md` |
 | Checking locked architecture & security | [references/architecture.md](references/architecture.md) |
 | Checking approved crates & guardrails | [references/complementary-stack.md](references/complementary-stack.md) |
+| Checking Material Design 3 UI rules | [references/design-system.md](references/design-system.md) |
 | Writing or auditing Anneal proofs | [references/anneal-verification.md](references/anneal-verification.md) |
 | Running the full agent verification gate | `_tools/verify.sh` |
 | Validating workspace links only | `_tools/links.py` |

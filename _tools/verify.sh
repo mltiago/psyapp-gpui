@@ -112,7 +112,15 @@ for s in req["proof"]["sources"]:
     if not p.is_file():
         failures.append(f"missing Anneal proof source: {p}")
 
-# 7. Stage 03 check.md verdict hygiene (must start with 'pass' when present).
+# 7. Anti-generic-LLM UI scan: block prohibited purple/violet/indigo hex accents in src/.
+purple_hex = re.compile(r"#(?:6750a4|7c3aed|8b5cf6|6366f1|a855f7|9333ea)\b", re.I)
+for rs in sorted((root / "src").rglob("*.rs")):
+    rel = rs.relative_to(root).as_posix()
+    for lineno, line in enumerate(rs.read_text(encoding="utf-8").splitlines(), 1):
+        if purple_hex.search(line):
+            failures.append(f"{rel}:{lineno}: forbidden purple/indigo color token (see references/design-system.md)")
+
+# 8. Stage 03 check.md verdict hygiene (must start with 'pass' when present).
 check_md = root / "stages/03-implementation/check.md"
 if check_md.is_file():
     first_line = check_md.read_text(encoding="utf-8").splitlines()[0].strip()
@@ -124,7 +132,7 @@ if failures:
         print(f"FAIL: {msg}")
     sys.exit(1)
 
-print("OK: MIR isolation, forbid(unsafe_code), zero WebView deps, zero suppressions/bypasses, and ICM check.md passed")
+print("OK: MIR isolation, forbid(unsafe_code), zero WebView deps, zero suppressions/bypasses, anti-purple UI, and ICM check.md passed")
 PY
 
 echo "==> [3/5] Unit & property tests (psyapp-core, psyapp-storage, psyapp-docs)"
