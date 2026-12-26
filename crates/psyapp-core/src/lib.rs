@@ -15,7 +15,10 @@ pub mod schedule;
 
 pub use access::{DataTier, Role, can_access, can_access_raw};
 pub use money::{MoneyCents, is_non_negative_cents, saturating_balance_cents};
-pub use schedule::{TimeSlot, slots_overlap};
+pub use schedule::{
+    Appointment, AppointmentStatus, RecurrenceKind, SECONDS_PER_BIWEEK, SECONDS_PER_DAY,
+    SECONDS_PER_WEEK, TimeSlot, next_occurrence_epoch, slots_overlap,
+};
 
 #[cfg(test)]
 mod tests {
@@ -36,6 +39,55 @@ mod tests {
         assert!(TimeSlot::new(200, 100).is_none());
         let valid = TimeSlot::new(100, 160).expect("valid slot");
         assert_eq!(valid.duration_secs(), Some(60));
+    }
+
+    #[test]
+    fn appointment_conflicts_ignore_cancelled() {
+        let slot = TimeSlot::new(1_000, 4_000).expect("valid slot");
+        let a = Appointment {
+            id: 1,
+            client_id: 10,
+            slot,
+            recurrence: RecurrenceKind::Weekly,
+            status: AppointmentStatus::Scheduled,
+            fee_cents: 15_000,
+        };
+        let b_cancelled = Appointment {
+            id: 2,
+            client_id: 11,
+            slot,
+            recurrence: RecurrenceKind::None,
+            status: AppointmentStatus::Cancelled,
+            fee_cents: 15_000,
+        };
+        let b_active = Appointment {
+            id: 3,
+            status: AppointmentStatus::Scheduled,
+            ..b_cancelled
+        };
+        assert!(!a.conflicts_with(a));
+        assert!(!a.conflicts_with(b_cancelled));
+        assert!(a.conflicts_with(b_active));
+    }
+
+    #[test]
+    fn weekly_recurrence_preserves_duration() {
+        let slot = TimeSlot::new(1_700_000_000, 1_700_003_000).expect("valid slot");
+        let a = Appointment {
+            id: 1,
+            client_id: 10,
+            slot,
+            recurrence: RecurrenceKind::Weekly,
+            status: AppointmentStatus::Scheduled,
+            fee_cents: 20_000,
+        };
+        let next = a.next_occurrence(2).expect("next weekly slot");
+        assert_eq!(next.id, 2);
+        assert_eq!(next.slot.start_epoch, slot.start_epoch + SECONDS_PER_WEEK);
+        assert_eq!(next.slot.duration_secs(), slot.duration_secs());
+        assert_eq!(next.status, AppointmentStatus::Scheduled);
+        assert!(next_occurrence_epoch(1_700_000_000, 0).is_none());
+        assert!(next_occurrence_epoch(i64::MAX, 1).is_none());
     }
 
     proptest! {
