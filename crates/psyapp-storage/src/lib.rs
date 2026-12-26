@@ -10,6 +10,7 @@
 pub mod backup;
 pub mod crypto;
 pub mod sqlite;
+pub mod vault;
 
 use std::collections::BTreeMap;
 
@@ -21,6 +22,7 @@ use psyapp_core::{
 pub use backup::{BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_SALT_LEN, open_backup, seal_backup};
 pub use crypto::{ClinicianKey, CryptoError, EncryptedEnvelope, KEY_LEN, NONCE_LEN};
 pub use sqlite::SqlCipherStore;
+pub use vault::{KeyVault, MemoryVault, derive_workspace_keys};
 
 /// Errors returned by repository operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -572,5 +574,53 @@ mod tests {
             reopened.store_report(Role::Clinician, dup),
             Err(StoreError::AlreadyExists)
         );
+    }
+
+    #[test]
+    fn workspace_key_derivation_and_vault_roundtrip() {
+        let salt = b"psyapp-vault-salt";
+        let (db_key, cmk) =
+            derive_workspace_keys(b"correct horse battery staple", salt).expect("derive");
+        let (wrong_db_key, _wrong_cmk) =
+            derive_workspace_keys(b"wrong passphrase", salt).expect("derive wrong");
+
+        assert_ne!(db_key.as_slice(), wrong_db_key.as_slice());
+
+        // Vault roundtrip.
+        let mut vault = MemoryVault::new();
+        assert!(vault.load_db_key("solo").unwrap().is_none());
+        vault.store_db_key("solo", &db_key).expect("store");
+        assert_eq!(
+            vault.load_db_key("solo").unwrap().unwrap().as_slice(),
+            db_key.as_slice()
+        );
+        vault.delete_db_key("solo").expect("delete");
+        assert!(vault.load_db_key("solo").unwrap().is_none());
+
+        // Open SQLCipher with derived key, then verify wrong passphrase is rejected.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("vault-test.db");
+        let note_env = cmk.encrypt([5u8; NONCE_LEN], b"Secret note").expect("encrypt");
+        {
+            let mut store = SqlCipherStore::open(&db_path, &db_key).expect("open");
+            store
+                .store_clinical_note(
+                    Role::Clinician,
+                    ClinicalNoteRecord {
+                        id: 1,
+                        client_id: 101,
+                        session_epoch: 1_798_376_400,
+                        envelope: note_env,
+                    },
+                )
+                .expect("store note");
+        }
+
+        assert_eq!(
+            SqlCipherStore::open(&db_path, &wrong_db_key).err(),
+            Some(StoreError::InvalidKeyOrCorrupt)
+        );
+        let reopened = SqlCipherStore::open(&db_path, &db_key).expect("reopen");
+        assert_eq!(reopened.list_clinical_notes(Role::Clinician).unwrap().len(), 1);
     }
 }
