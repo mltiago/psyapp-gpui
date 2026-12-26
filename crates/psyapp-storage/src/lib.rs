@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod backup;
 pub mod crypto;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,7 @@ use psyapp_core::{
     saturating_balance_cents,
 };
 
+pub use backup::{BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_SALT_LEN, open_backup, seal_backup};
 pub use crypto::{ClinicianKey, CryptoError, EncryptedEnvelope, KEY_LEN, NONCE_LEN};
 
 /// Errors returned by repository operations.
@@ -411,5 +413,38 @@ mod tests {
             paid_cents: 20_000,
         };
         assert_eq!(p.remaining_cents(), 0);
+    }
+
+    #[test]
+    fn encrypted_backup_roundtrip_and_tamper_rejected() {
+        let payload = b"{\"clients\":3,\"notes\":2,\"reports\":1}";
+        let salt = [0x11u8; BACKUP_SALT_LEN];
+        let nonce = [0x22u8; NONCE_LEN];
+
+        let blob = seal_backup(b"clinician-passphrase", salt, nonce, payload).expect("seal");
+        assert!(blob.starts_with(BACKUP_MAGIC));
+
+        let restored = open_backup(b"clinician-passphrase", &blob).expect("open");
+        assert_eq!(restored.as_slice(), payload);
+
+        assert_eq!(
+            open_backup(b"wrong-passphrase", &blob).unwrap_err(),
+            CryptoError::DecryptFailed
+        );
+
+        let mut bad_magic = blob.clone();
+        bad_magic[0] = b'X';
+        assert_eq!(
+            open_backup(b"clinician-passphrase", &bad_magic).unwrap_err(),
+            CryptoError::DecryptFailed
+        );
+
+        let mut tampered = blob;
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert_eq!(
+            open_backup(b"clinician-passphrase", &tampered).unwrap_err(),
+            CryptoError::DecryptFailed
+        );
     }
 }

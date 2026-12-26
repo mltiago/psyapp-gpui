@@ -40,7 +40,9 @@ Full crate matrix and feature flags live in [complementary-stack.md](complementa
 - **Tier 2 (Record-Level Envelope Encryption):** Clinician Master Key derived via `Argon2id` encrypts clinical notes (`Records`) and draft/final `Reports` with `ChaCha20-Poly1305` before storage or sync.
 - **Role Isolation:** Reception/administrative roles may access Tier 1 scheduling and billing metadata, never Tier 2 clinical blobs (enforced in `psyapp_core::access`).
 - **Blind Server:** In Server mode, the server stores only encrypted envelopes + minimal structural metadata.
-- **Google Calendar Privacy:** Sends only time slot + generic/customizable title (e.g., `"Appointment"`), never `Client` identity or clinical data.
+- **Google & Outlook Calendar Privacy:** Sends only time slot + either a completely anonymous title (e.g., `"Appointment"`) or at most client initials (e.g., `"A.C."`), configurable by the clinician — never full `Client` identity or clinical data.
+- **Zero-Knowledge Backup & Recovery:** Single-file encrypted export (`.psyapp-backup` via `Argon2id` + `ChaCha20-Poly1305`) safe for USB drives or consumer cloud storage, paired with a printable paper Recovery Kit.
+- **Biometric Unlock (Optional):** OS-native fingerprint/face unlock (Touch ID, Windows Hello, `fprintd`) only unlocks the key stored in the OS vault (`keyring`) for daily convenience; it never replaces the master passphrase or Recovery Kit.
 
 ## 5. Domain Scope (v1) & Modularity
 
