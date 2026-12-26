@@ -57,6 +57,13 @@ Full crate matrix and feature flags live in [complementary-stack.md](complementa
 - **In-Scope Modules:** `Schedule`, `Clients`, `Records`, `Reports` (immutable), `Billing`, `Settings`.
 - **Out of Scope (v1):** Telehealth, Patient Portal.
 - **No Dynamic Executable Plugins:** Eliminates arbitrary code execution in a zero-knowledge client.
-- **Compiled-In Regulatory Profiles:** Regional/professional rules (e.g., `BR-CFP/LGPD`, `US-HIPAA`, `EU-GDPR`, currency, minimum retention period) are compiled directly into the binary as typed Rust constants — never loaded from loose external config files at runtime.
+- **Compiled-In Regulatory Profiles:** Regional/professional rules (currency, minimum retention period, privacy framework) are compiled directly into the binary as typed Rust constants — never loaded from loose external config files at runtime. Wave 1 priority list (Brazil + top FOSS contributor regions):
+  1. `BR` — `BR-CFP/LGPD` (`pt-BR`, `BRL`)
+  2. `US` — `US-HIPAA` (`en-US`, `USD`)
+  3. `EU` (`DE`, `FR`, `ES`, `PT`, `NL`, ...) — `EU-GDPR` (`de`, `fr`, `es`, `pt-PT`, `en`, `EUR`)
+  4. `IN` — `IN-DPDP` (`en-IN`, `INR`)
+  5. `GB` — `UK-GDPR` (`en-GB`, `GBP`)
+  6. `CA` — `CA-PIPEDA` (`en-CA` / `fr-CA`, `CAD`)
+  7. `JP` — `JP-APPI` (`ja-JP`, `JPY`)
 - **Preferences & Templates in Encrypted DB:** User preferences (language, `Client` UI label, Google/Outlook anonymous vs initials mode) and editable Markdown/text clinical templates are stored strictly inside the encrypted `SQLCipher` database and treated as plain data (never executed as code).
 - **Mandatory Language Selection:** Chosen on first start.
