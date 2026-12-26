@@ -80,11 +80,85 @@ impl SqlCipherStore {
                 client_id INTEGER NOT NULL,
                 charged_cents INTEGER NOT NULL,
                 paid_cents INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                epoch_secs INTEGER NOT NULL,
+                actor_role_code INTEGER NOT NULL,
+                action_code INTEGER NOT NULL,
+                target_id INTEGER NOT NULL
             );",
         )
         .map_err(|_| StoreError::InvalidKeyOrCorrupt)?;
 
         Ok(Self { conn })
+    }
+
+    /// Appends an immutable audit event (no clinical text, minimal metadata only).
+    pub fn record_audit_event(
+        &mut self,
+        epoch_secs: i64,
+        actor_role: Role,
+        action: crate::AuditAction,
+        target_id: u64,
+    ) -> Result<(), StoreError> {
+        self.conn
+            .execute(
+                "INSERT INTO audit_events (epoch_secs, actor_role_code, action_code, target_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    epoch_secs,
+                    i64::from(actor_role as u8),
+                    i64::from(action.as_code()),
+                    target_id as i64,
+                ],
+            )
+            .map_err(|_| StoreError::StorageIo)?;
+        Ok(())
+    }
+
+    /// Lists audit events in chronological insertion order (clinician-only).
+    pub fn list_audit_events(&self, role: Role) -> Result<Vec<crate::AuditEvent>, StoreError> {
+        if !can_access(role, DataTier::Tier2Clinical) {
+            return Err(StoreError::AccessDenied);
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, epoch_secs, actor_role_code, action_code, target_id
+                 FROM audit_events ORDER BY id",
+            )
+            .map_err(|_| StoreError::StorageIo)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let id: i64 = row.get(0)?;
+                let epoch_secs: i64 = row.get(1)?;
+                let role_code: u8 = row.get(2)?;
+                let action_code: u8 = row.get(3)?;
+                let target_id: i64 = row.get(4)?;
+                Ok((id, epoch_secs, role_code, action_code, target_id))
+            })
+            .map_err(|_| StoreError::StorageIo)?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, epoch_secs, role_code, action_code, target_id) =
+                row.map_err(|_| StoreError::StorageIo)?;
+            let actor_role = match role_code {
+                1 => Role::Clinician,
+                _ => Role::Reception,
+            };
+            let action = crate::AuditAction::from_code(action_code)
+                .ok_or(StoreError::InvalidKeyOrCorrupt)?;
+            out.push(crate::AuditEvent {
+                id: id as u64,
+                epoch_secs,
+                actor_role,
+                action,
+                target_id: target_id as u64,
+            });
+        }
+        Ok(out)
     }
 }
 

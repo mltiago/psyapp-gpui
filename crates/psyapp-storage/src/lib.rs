@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod backup;
 pub mod crypto;
 pub mod sqlite;
@@ -19,6 +20,7 @@ use psyapp_core::{
     saturating_balance_cents,
 };
 
+pub use audit::{AuditAction, AuditEvent};
 pub use backup::{BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_SALT_LEN, open_backup, seal_backup};
 pub use crypto::{ClinicianKey, CryptoError, EncryptedEnvelope, KEY_LEN, NONCE_LEN};
 pub use sqlite::SqlCipherStore;
@@ -622,5 +624,31 @@ mod tests {
         );
         let reopened = SqlCipherStore::open(&db_path, &db_key).expect("reopen");
         assert_eq!(reopened.list_clinical_notes(Role::Clinician).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn audit_log_is_append_only_and_clinician_only() {
+        let mut store = SqlCipherStore::open_in_memory(&[0x33u8; KEY_LEN]).expect("open");
+        store
+            .record_audit_event(1_798_376_400, Role::Clinician, AuditAction::WorkspaceUnlocked, 0)
+            .expect("record unlock");
+        store
+            .record_audit_event(1_798_376_460, Role::Clinician, AuditAction::ReportCreated, 1)
+            .expect("record report");
+        store
+            .record_audit_event(1_798_376_520, Role::Reception, AuditAction::AppointmentUpserted, 2)
+            .expect("record appt");
+
+        assert_eq!(
+            store.list_audit_events(Role::Reception),
+            Err(StoreError::AccessDenied)
+        );
+        let events = store.list_audit_events(Role::Clinician).expect("list audit");
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].action, AuditAction::WorkspaceUnlocked);
+        assert_eq!(events[1].action, AuditAction::ReportCreated);
+        assert_eq!(events[1].target_id, 1);
+        assert_eq!(events[2].actor_role, Role::Reception);
+        assert_eq!(events[2].action.label(), "appointment_upserted");
     }
 }
