@@ -11,10 +11,12 @@
 
 pub mod access;
 pub mod money;
+pub mod profile;
 pub mod schedule;
 
 pub use access::{DataTier, Role, can_access, can_access_raw};
 pub use money::{MoneyCents, is_non_negative_cents, saturating_balance_cents};
+pub use profile::{RegionProfile, may_delete_record_raw, min_retention_years_raw};
 pub use schedule::{
     Appointment, AppointmentStatus, RecurrenceKind, SECONDS_PER_BIWEEK, SECONDS_PER_DAY,
     SECONDS_PER_WEEK, TimeSlot, next_occurrence_epoch, slots_overlap,
@@ -88,6 +90,30 @@ mod tests {
         assert_eq!(next.status, AppointmentStatus::Scheduled);
         assert!(next_occurrence_epoch(1_700_000_000, 0).is_none());
         assert!(next_occurrence_epoch(i64::MAX, 1).is_none());
+    }
+
+    #[test]
+    fn regulatory_profiles_and_retention_guard() {
+        let all = [
+            RegionProfile::BrCfpLgpd,
+            RegionProfile::UsHipaa,
+            RegionProfile::EuGdpr,
+            RegionProfile::InDpdp,
+            RegionProfile::GbUkGdpr,
+            RegionProfile::CaPipeda,
+            RegionProfile::JpAppi,
+        ];
+        assert_eq!(all.len(), 7);
+        for profile in all {
+            let years = profile.min_retention_years();
+            assert!(years >= 5);
+            assert!(!profile.may_delete_record(years - 1));
+            assert!(profile.may_delete_record(years));
+        }
+        assert_eq!(RegionProfile::BrCfpLgpd.currency_symbol(), "R$");
+        assert_eq!(RegionProfile::BrCfpLgpd.min_retention_years(), 5);
+        assert!(!may_delete_record_raw(99, 6));
+        assert!(may_delete_record_raw(99, 7));
     }
 
     proptest! {
