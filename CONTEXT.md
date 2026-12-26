@@ -12,8 +12,9 @@
 
 | Path | Role | Verification |
 |------|------|--------------|
-| `crates/psyapp-core` | Pure, dependency-free domain logic (`money`, `schedule`, `access`) | `cargo test -p psyapp-core`, `proptest`, `cargo anneal verify` |
+| `crates/psyapp-core` | Pure, dependency-free domain kernel (`money`, `schedule`, `access`) | `cargo test -p psyapp-core`, `proptest`, `cargo anneal verify` |
 | `crates/psyapp-core/anneal/` | Google Anneal request & Lean 4 `Spec`/`Proof` modules | `cargo anneal verify --request crates/psyapp-core/anneal/request.json` |
+| `crates/psyapp-storage` | Zero-Knowledge Tier 2 crypto (`Argon2id` + `ChaCha20-Poly1305`) & `PracticeStore` | `cargo test -p psyapp-storage`, `clippy -D warnings` |
 | `src/` | `gpui-kit` desktop application shell (6 core modules) | `cargo check`, `#[gpui_kit::test]` |
 | `references/` | Layer 3 locked architecture, stack guardrails, Anneal spec | Validated by `_tools/links.py` |
 | `stages/` | Layer 2 stage contracts (`01-discovery` .. `04-review`) | Validated by `_tools/links.py` |
