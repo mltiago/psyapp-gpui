@@ -43,6 +43,7 @@ Full crate matrix and feature flags live in [complementary-stack.md](complementa
 - **Google & Outlook Calendar Privacy:** Sends only time slot + either a completely anonymous title (e.g., `"Appointment"`) or at most client initials (e.g., `"A.C."`), configurable by the clinician — never full `Client` identity or clinical data.
 - **Zero-Knowledge Backup & Recovery:** Single-file encrypted export (`.psyapp-backup` via `Argon2id` + `ChaCha20-Poly1305`) safe for USB drives or consumer cloud storage, paired with a printable paper Recovery Kit.
 - **Biometric Unlock (Optional):** OS-native fingerprint/face unlock (Touch ID, Windows Hello, `fprintd`) only unlocks the key stored in the OS vault (`keyring`) for daily convenience; it never replaces the master passphrase or Recovery Kit.
+- **Post-Quantum Readiness:** At-rest encryption (`SQLCipher` AES-256, `ChaCha20-Poly1305` 256-bit, `Argon2id`) is already quantum-resistant (symmetric 256-bit / memory-hard KDF). For future Server Mode key exchange and sync, use hybrid post-quantum cryptography (`ML-KEM-768` + `X25519`) and NIST-standard signatures (`ML-DSA`) to mitigate "harvest now, decrypt later" attacks.
 
 ## 5. Domain Scope (v1) & Modularity
 
