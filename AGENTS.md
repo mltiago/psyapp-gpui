@@ -38,6 +38,7 @@ Layer 4  crates/, src/, stage outputs  — working code, proofs, and run artifac
 - **One home per fact:** Never duplicate architecture, status, or rules across files; link to the canonical file.
 - **Keep step context small (< ~8,000 tokens):** Load only the files listed under `## Inputs` in the active stage's `CONTEXT.md`.
 - **Anneal MIR isolation:** Keep `crates/psyapp-core` free of normal/build dependencies, async runtimes, FFI, and UI crates.
+- **No error/lint suppression:** Never add `#[allow(...)]`, `#![allow(...)]`, `#[ignore]`, `sorry`, `admit`, `axiom`, `implemented_by`/`extern`, or weaken specs/checks to hide bugs. Fix the root cause or report the failure honestly.
 
 ## Walk Test
 

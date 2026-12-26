@@ -21,65 +21,105 @@ done
 echo "==> [1/5] ICM workspace link & input contract check"
 python3 -I _tools/links.py
 
-echo "==> [2/5] Architectural & Anneal Profile v1 guardrail check"
+echo "==> [2/5] Architectural, Anneal Profile v1 & anti-bypass guardrail check"
 python3 -I - <<'PY'
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 root = Path.cwd()
+failures = []
 
 # 1. Anneal MIR isolation: zero normal/build dependencies in psyapp-core.
 core_toml = tomllib.loads((root / "crates/psyapp-core/Cargo.toml").read_text(encoding="utf-8"))
 normal_deps = core_toml.get("dependencies", {})
 build_deps = core_toml.get("build-dependencies", {})
 if normal_deps or build_deps:
-    print(f"FAIL: psyapp-core must have zero normal/build dependencies (found: {normal_deps}, {build_deps})")
-    sys.exit(1)
+    failures.append(f"psyapp-core must have zero normal/build dependencies (found: {normal_deps}, {build_deps})")
 
-# 2. #![forbid(unsafe_code)] must remain present in psyapp-core.
-core_lib = (root / "crates/psyapp-core/src/lib.rs").read_text(encoding="utf-8")
-if "#![forbid(unsafe_code)]" not in core_lib:
-    print("FAIL: crates/psyapp-core/src/lib.rs must declare #![forbid(unsafe_code)]")
-    sys.exit(1)
+# 2. #![forbid(unsafe_code)] must remain present in psyapp-core and psyapp-storage.
+for crate_lib in ["crates/psyapp-core/src/lib.rs", "crates/psyapp-storage/src/lib.rs"]:
+    text = (root / crate_lib).read_text(encoding="utf-8")
+    if "#![forbid(unsafe_code)]" not in text:
+        failures.append(f"{crate_lib} must declare #![forbid(unsafe_code)]")
 
 # 3. Zero WebView / browser runtime dependencies across all workspace manifests.
 forbidden_crates = {"webview", "wry", "tauri", "cef", "webkit2gtk"}
-for manifest in [root / "Cargo.toml", root / "crates/psyapp-core/Cargo.toml", root / "crates/psyapp-storage/Cargo.toml"]:
+for manifest in [
+    root / "Cargo.toml",
+    root / "crates/psyapp-core/Cargo.toml",
+    root / "crates/psyapp-storage/Cargo.toml",
+]:
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     deps = set(data.get("dependencies", {}).keys()) | set(data.get("build-dependencies", {}).keys())
     hits = sorted(deps & forbidden_crates)
     if hits:
-        print(f"FAIL: forbidden WebView dependency in {manifest.relative_to(root)}: {hits}")
-        sys.exit(1)
+        failures.append(f"forbidden WebView dependency in {manifest.relative_to(root)}: {hits}")
 
-# 4. Anneal request.json structural & path check.
+# 4. Anti-suppression scan in Rust sources (no silencing warnings, clippy, or skipping tests).
+rust_bans = [
+    (re.compile(r"#!?\[\s*allow\s*\("), "lint/warning suppression (#[allow(...)] / #![allow(...)])"),
+    (re.compile(r"#\[\s*ignore\b"), "skipped test (#[ignore])"),
+    (re.compile(r"\bunsafe\s*\{"), "unsafe block"),
+]
+for rs in sorted((root / "crates").rglob("*.rs")):
+    rel = rs.relative_to(root).as_posix()
+    for lineno, line in enumerate(rs.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//"):
+            continue
+        for pat, desc in rust_bans:
+            if pat.search(line):
+                failures.append(f"{rel}:{lineno}: forbidden {desc}")
+
+# 5. Anti-bypass scan in Lean 4 specs & proofs (no sorry/admit/axiom/unsafe escapes).
+lean_bans = [
+    (re.compile(r"\bsorry\b"), "sorry"),
+    (re.compile(r"\badmit\b"), "admit"),
+    (re.compile(r"\baxiom\b"), "axiom"),
+    (re.compile(r"@\[?\s*(?:implemented_by|extern)\b"), "implemented_by/extern"),
+]
+for lean in sorted((root / "crates/psyapp-core/anneal/proof").rglob("*.lean")):
+    rel = lean.relative_to(root).as_posix()
+    text = lean.read_text(encoding="utf-8")
+    # Strip block comments (/- ... -/) before scanning.
+    text = re.sub(r"/-.*?-/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    for lineno, line in enumerate(text.splitlines(), 1):
+        code = line.split("--", 1)[0]
+        for pat, desc in lean_bans:
+            if pat.search(code):
+                failures.append(f"{rel}:{lineno}: forbidden Lean bypass ({desc})")
+
+# 6. Anneal request.json structural & path check.
 req_path = root / "crates/psyapp-core/anneal/request.json"
 req = json.loads(req_path.read_text(encoding="utf-8"))
 src_root = (req_path.parent / req["compilation"]["source_root"]).resolve()
 for f in req["compilation"]["source_files"]:
     p = src_root / f
     if not p.is_file():
-        print(f"FAIL: missing Anneal compilation source: {p}")
-        sys.exit(1)
+        failures.append(f"missing Anneal compilation source: {p}")
 
 proof_root = (req_path.parent / req["proof"]["source_root"]).resolve()
 for s in req["proof"]["sources"]:
     p = proof_root / s["path"]
     if not p.is_file():
-        print(f"FAIL: missing Anneal proof source: {p}")
-        sys.exit(1)
+        failures.append(f"missing Anneal proof source: {p}")
 
-# 5. Stage 03 check.md verdict hygiene (must exist and start with 'pass' when present).
+# 7. Stage 03 check.md verdict hygiene (must start with 'pass' when present).
 check_md = root / "stages/03-implementation/check.md"
 if check_md.is_file():
     first_line = check_md.read_text(encoding="utf-8").splitlines()[0].strip()
     if first_line != "pass":
-        print(f"FAIL: stages/03-implementation/check.md first line is '{first_line}' (expected 'pass')")
-        sys.exit(1)
+        failures.append(f"stages/03-implementation/check.md first line is '{first_line}' (expected 'pass')")
 
-print("OK: MIR isolation, #![forbid(unsafe_code)], zero WebView deps, Anneal request.json, and ICM check.md passed")
+if failures:
+    for msg in failures:
+        print(f"FAIL: {msg}")
+    sys.exit(1)
+
+print("OK: MIR isolation, forbid(unsafe_code), zero WebView deps, zero suppressions/bypasses, and ICM check.md passed")
 PY
 
 echo "==> [3/5] Unit & property tests (psyapp-core, psyapp-storage)"
@@ -106,8 +146,10 @@ if command -v cargo-anneal >/dev/null 2>&1; then
   if [[ "$REQUIRE_ANNEAL" -eq 1 ]]; then
     cargo anneal "${ANNEAL_ARGS[@]}"
   else
+    echo "INFO: cargo-anneal is installed; pass --require-anneal to enforce formal verification failure as gate failure."
     cargo anneal "${ANNEAL_ARGS[@]}" || {
-      echo "WARN: cargo anneal verify did not pass yet (run with --require-anneal to fail closed)"
+      echo "FAIL-REPORT: cargo anneal verify did NOT pass (see Receipt v3 at target/anneal/psyapp-core-receipt.json)"
+      exit 1
     }
   fi
 else
@@ -118,4 +160,4 @@ else
   echo "SKIP: cargo-anneal not installed in PATH"
 fi
 
-echo "==> Verification gate complete."
+echo "==> Verification gate complete (ALL checks passed)."
