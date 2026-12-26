@@ -7,8 +7,8 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, Role, TimeSlot};
 use psyapp_storage::{
-    ClinicianKey, ClientRecord, ClinicalNoteRecord, KEY_LEN, NONCE_LEN, PaymentRecord,
-    PracticeStore, ReportRecord, SqlCipherStore,
+    ClinicianKey, ClientRecord, ClinicalNoteRecord, NONCE_LEN, PaymentRecord, PracticeStore,
+    ReportRecord, SqlCipherStore, derive_workspace_keys,
 };
 use std::path::PathBuf;
 
@@ -232,26 +232,57 @@ fn seed_if_empty(store: &mut SqlCipherStore, key: &ClinicianKey) {
     }
 }
 
+const PROTOTYPE_SALT: &[u8] = b"psyapp-local-salt-v1";
+
 struct PsyAppShell {
     active: NavSection,
     role: Role,
-    store: SqlCipherStore,
-    key: ClinicianKey,
+    store: Option<SqlCipherStore>,
+    key: Option<ClinicianKey>,
     db_path: PathBuf,
+    passphrase_hint: &'static str,
+    auth_error: Option<String>,
     next_appt_id: u64,
     next_client_id: u64,
 }
 
 impl PsyAppShell {
     fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        // Prototype keys: replaced by OS keyring + Argon2id passphrase prompt in the next step.
-        let db_key = [0xA5; KEY_LEN];
-        let key = ClinicianKey::from_bytes([0x42; KEY_LEN]);
-        let db_path = default_db_path();
-        let mut store = SqlCipherStore::open(&db_path, &db_key).expect("open SQLCipher database");
-        seed_if_empty(&mut store, &key);
+        Self {
+            active: NavSection::Agenda,
+            role: Role::Clinician,
+            store: None,
+            key: None,
+            db_path: default_db_path(),
+            passphrase_hint: "psyapp-demo-passphrase",
+            auth_error: None,
+            next_appt_id: 1,
+            next_client_id: 101,
+        }
+    }
 
-        let next_appt_id = store
+    fn unlock(&mut self, passphrase: &[u8], cx: &mut Context<Self>) {
+        self.auth_error = None;
+        let (db_key, cmk) = match derive_workspace_keys(passphrase, PROTOTYPE_SALT) {
+            Ok(pair) => pair,
+            Err(_) => {
+                self.auth_error = Some("Failed to derive workspace keys.".into());
+                cx.notify();
+                return;
+            }
+        };
+
+        let mut store = match SqlCipherStore::open(&self.db_path, &db_key) {
+            Ok(s) => s,
+            Err(_) => {
+                self.auth_error = Some("Invalid passphrase or corrupted database.".into());
+                cx.notify();
+                return;
+            }
+        };
+
+        seed_if_empty(&mut store, &cmk);
+        self.next_appt_id = store
             .list_appointments(Role::Clinician)
             .unwrap_or_default()
             .into_iter()
@@ -259,7 +290,7 @@ impl PsyAppShell {
             .max()
             .unwrap_or(0)
             + 1;
-        let next_client_id = store
+        self.next_client_id = store
             .list_clients(Role::Clinician)
             .unwrap_or_default()
             .into_iter()
@@ -268,15 +299,17 @@ impl PsyAppShell {
             .unwrap_or(100)
             + 1;
 
-        Self {
-            active: NavSection::Agenda,
-            role: Role::Clinician,
-            store,
-            key,
-            db_path,
-            next_appt_id,
-            next_client_id,
-        }
+        self.store = Some(store);
+        self.key = Some(cmk);
+        cx.notify();
+    }
+
+    fn lock(&mut self, cx: &mut Context<Self>) {
+        // Dropping SqlCipherStore closes SQLite; dropping ClinicianKey zeroizes memory.
+        self.store = None;
+        self.key = None;
+        self.auth_error = None;
+        cx.notify();
     }
 
     fn select(&mut self, section: NavSection, cx: &mut Context<Self>) {
@@ -293,17 +326,23 @@ impl PsyAppShell {
     }
 
     fn cycle_status(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Ok(appts) = self.store.list_appointments(self.role) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Ok(appts) = store.list_appointments(self.role) {
             if let Some(mut appt) = appts.into_iter().find(|a| a.id == id) {
                 appt.status = appt.status.next();
-                let _ = self.store.upsert_appointment(self.role, appt);
+                let _ = store.upsert_appointment(self.role, appt);
                 cx.notify();
             }
         }
     }
 
     fn repeat_last_weekly(&mut self, cx: &mut Context<Self>) {
-        if let Ok(appts) = self.store.list_appointments(self.role) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Ok(appts) = store.list_appointments(self.role) {
             let candidate = appts
                 .into_iter()
                 .rev()
@@ -311,13 +350,16 @@ impl PsyAppShell {
                 .and_then(|a| a.next_occurrence(self.next_appt_id));
             if let Some(next) = candidate {
                 self.next_appt_id += 1;
-                let _ = self.store.upsert_appointment(self.role, next);
+                let _ = store.upsert_appointment(self.role, next);
                 cx.notify();
             }
         }
     }
 
     fn add_demo_client(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
         let id = self.next_client_id;
         self.next_client_id += 1;
         let client = ClientRecord {
@@ -326,15 +368,18 @@ impl PsyAppShell {
             emergency_contact: "+55 11 90000-0000".into(),
             active: true,
         };
-        let _ = self.store.upsert_client(self.role, client);
+        let _ = store.upsert_client(self.role, client);
         cx.notify();
     }
 
     fn mark_payment_paid(&mut self, payment_id: u64, cx: &mut Context<Self>) {
-        if let Ok(payments) = self.store.list_payments(self.role) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if let Ok(payments) = store.list_payments(self.role) {
             if let Some(mut p) = payments.into_iter().find(|p| p.id == payment_id) {
                 p.paid_cents = p.charged_cents;
-                let _ = self.store.upsert_payment(self.role, p);
+                let _ = store.upsert_payment(self.role, p);
                 cx.notify();
             }
         }
@@ -342,8 +387,8 @@ impl PsyAppShell {
 
     fn client_name(&self, client_id: u64) -> String {
         self.store
-            .list_clients(self.role)
-            .ok()
+            .as_ref()
+            .and_then(|s| s.list_clients(self.role).ok())
             .and_then(|list| list.into_iter().find(|c| c.id == client_id))
             .map(|c| c.display_name)
             .unwrap_or_else(|| format!("Client #{client_id}"))
@@ -365,7 +410,8 @@ impl PsyAppShell {
         let theme = cx.theme();
         let appointments = self
             .store
-            .list_appointments(self.role)
+            .as_ref()
+            .and_then(|s| s.list_appointments(self.role).ok())
             .unwrap_or_default();
         let conflicts = Self::conflict_count(&appointments);
         let total_scheduled = appointments
@@ -468,7 +514,11 @@ impl PsyAppShell {
 
     fn render_clients(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let clients = self.store.list_clients(self.role).unwrap_or_default();
+        let clients = self
+            .store
+            .as_ref()
+            .and_then(|s| s.list_clients(self.role).ok())
+            .unwrap_or_default();
 
         let toolbar = h_flex()
             .justify_between()
@@ -527,12 +577,14 @@ impl PsyAppShell {
 
     fn render_records(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        match self.store.list_clinical_notes(self.role) {
+        let (Some(store), Some(key)) = (self.store.as_ref(), self.key.as_ref()) else {
+            return self.render_tier2_denied("Workspace locked", cx);
+        };
+        match store.list_clinical_notes(self.role) {
             Err(_) => self.render_tier2_denied("Clinical progress notes (Tier 2)", cx),
             Ok(notes) => {
                 let rows = v_flex().gap_2().children(notes.into_iter().map(|note| {
-                    let decrypted = self
-                        .key
+                    let decrypted = key
                         .decrypt(&note.envelope)
                         .ok()
                         .and_then(|buf| String::from_utf8(buf.to_vec()).ok())
@@ -579,7 +631,10 @@ impl PsyAppShell {
 
     fn render_reports(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        match self.store.list_reports(self.role) {
+        let Some(store) = self.store.as_ref() else {
+            return self.render_tier2_denied("Workspace locked", cx);
+        };
+        match store.list_reports(self.role) {
             Err(_) => self.render_tier2_denied("Immutable reports (Tier 2)", cx),
             Ok(reports) => {
                 let rows = v_flex().gap_2().children(reports.into_iter().map(|report| {
@@ -619,7 +674,11 @@ impl PsyAppShell {
 
     fn render_billing(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let payments = self.store.list_payments(self.role).unwrap_or_default();
+        let payments = self
+            .store
+            .as_ref()
+            .and_then(|s| s.list_payments(self.role).ok())
+            .unwrap_or_default();
         let total_charged: i64 = payments.iter().map(|p| p.charged_cents).sum();
         let total_paid: i64 = payments.iter().map(|p| p.paid_cents).sum();
         let total_due: i64 = payments.iter().map(|p| p.remaining_cents()).sum();
@@ -754,6 +813,90 @@ impl PsyAppShell {
                             .child("Google & Outlook Calendar: anonymous or initials only."),
                     ),
             )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_sm().font_medium().child("Workspace Lock"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child("Closes SQLCipher and zeroizes keys from memory."),
+                            ),
+                    )
+                    .child(
+                        Button::new("settings-lock-workspace")
+                            .ghost()
+                            .small()
+                            .label("Lock now")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.lock(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_lock_screen(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let passphrase = self.passphrase_hint;
+        v_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(TitleBar::new().child("PsyApp — Locked"))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .child(
+                        v_flex()
+                            .w_96()
+                            .gap_4()
+                            .p_6()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(div().text_xl().font_semibold().child("PsyApp"))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child("Zero-Knowledge · SQLCipher (AES-256) · Argon2id"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("Database: {}", self.db_path.display())),
+                            )
+                            .when_some(self.auth_error.clone(), |el, err| {
+                                el.child(div().text_xs().child(err))
+                            })
+                            .child(
+                                Button::new("lock-unlock-btn")
+                                    .primary()
+                                    .w_full()
+                                    .label("Unlock workspace")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.unlock(passphrase.as_bytes(), cx);
+                                    })),
+                            ),
+                    ),
+            )
     }
 
     fn render_tier2_denied(&self, label: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -794,6 +937,9 @@ impl PsyAppShell {
 
 impl Render for PsyAppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.store.is_none() {
+            return self.render_lock_screen(cx).into_any_element();
+        }
         let theme = cx.theme();
         let active = self.active;
 
