@@ -51,4 +51,6 @@ Full crate matrix and feature flags live in [complementary-stack.md](complementa
 - **In-Scope Modules:** `Schedule`, `Clients`, `Records`, `Reports` (immutable), `Billing`, `Settings`.
 - **Out of Scope (v1):** Telehealth, Patient Portal.
 - **No Dynamic Executable Plugins:** Eliminates arbitrary code execution in a zero-knowledge client.
-- **Declarative Profiles & Templates:** Regional/professional rules (CFP, currency, language, retention) as validated data/config; clinical templates in editable Markdown/structured text; mandatory language selection on first start.
+- **Compiled-In Regulatory Profiles:** Regional/professional rules (e.g., `BR-CFP/LGPD`, `US-HIPAA`, `EU-GDPR`, currency, minimum retention period) are compiled directly into the binary as typed Rust constants — never loaded from loose external config files at runtime.
+- **Preferences & Templates in Encrypted DB:** User preferences (language, `Client` UI label, Google/Outlook anonymous vs initials mode) and editable Markdown/text clinical templates are stored strictly inside the encrypted `SQLCipher` database and treated as plain data (never executed as code).
+- **Mandatory Language Selection:** Chosen on first start.
