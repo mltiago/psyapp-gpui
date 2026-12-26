@@ -31,5 +31,5 @@ pub const fn can_access(role: Role, tier: DataTier) -> bool {
 /// - `Reception` (`2`) MUST NEVER access `Tier2Clinical` (`2`).
 /// - Any unknown role or tier code is denied (`false`).
 pub const fn can_access_raw(role_code: u8, tier_code: u8) -> bool {
-    matches!((role_code, tier_code), (1, 1) | (1, 2) | (2, 1))
+    (role_code == 1 && (tier_code == 1 || tier_code == 2)) || (role_code == 2 && tier_code == 1)
 }
