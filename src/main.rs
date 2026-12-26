@@ -5,7 +5,8 @@ use gpui_kit::component::{h_flex, v_flex, Icon, IconName};
 use gpui_kit::component::{ActiveTheme, Root, Sizable, TitleBar};
 use gpui_kit::*;
 use jiff::Timestamp;
-use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, TimeSlot};
+use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, Role, TimeSlot};
+use psyapp_storage::{ClinicianKey, ClientRecord, KEY_LEN, MemoryStore, PracticeStore};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavSection {
@@ -49,9 +50,15 @@ impl NavSection {
                 "Immutable reports and encrypted attachments (ChaCha20-Poly1305 / Argon2id)."
             }
             Self::Finance => "Per-session or package payment tracking.",
-            Self::Settings => "Solo / Server mode, language, regional profile, and keys.",
+            Self::Settings => "Solo / Server mode, active role, language, and keys.",
         }
     }
+}
+
+fn format_epoch_utc(epoch: i64) -> String {
+    Timestamp::from_second(epoch)
+        .map(|ts| ts.strftime("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|_| epoch.to_string())
 }
 
 fn format_slot_utc(slot: TimeSlot) -> String {
@@ -70,48 +77,33 @@ fn format_cents(cents: i64) -> String {
     format!("{sign}${}.{:02}", abs / 100, abs % 100)
 }
 
-fn sample_appointments() -> Vec<Appointment> {
-    let base = 1_798_376_400_i64; // 2026-12-27 13:00 UTC
-    vec![
-        Appointment {
-            id: 1,
-            client_id: 101,
-            slot: TimeSlot::new(base, base + 3_000).expect("valid slot"),
-            recurrence: RecurrenceKind::Weekly,
-            status: AppointmentStatus::Scheduled,
-            fee_cents: 18_000,
-        },
-        Appointment {
-            id: 2,
-            client_id: 102,
-            slot: TimeSlot::new(base + 3_600, base + 6_600).expect("valid slot"),
-            recurrence: RecurrenceKind::Biweekly,
-            status: AppointmentStatus::Scheduled,
-            fee_cents: 20_000,
-        },
-        Appointment {
-            id: 3,
-            client_id: 103,
-            slot: TimeSlot::new(base + 7_200, base + 10_200).expect("valid slot"),
-            recurrence: RecurrenceKind::None,
-            status: AppointmentStatus::Completed,
-            fee_cents: 15_000,
-        },
-    ]
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Clinician => "Clinician (Tier 1 + 2)",
+        Role::Reception => "Reception (Tier 1 only)",
+    }
 }
 
 struct PsyAppShell {
     active: NavSection,
-    appointments: Vec<Appointment>,
-    next_id: u64,
+    role: Role,
+    store: MemoryStore,
+    key: ClinicianKey,
+    next_appt_id: u64,
+    next_client_id: u64,
 }
 
 impl PsyAppShell {
     fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        let key = ClinicianKey::from_bytes([0x42; KEY_LEN]);
+        let store = MemoryStore::with_demo_data(&key).expect("seed demo workspace");
         Self {
             active: NavSection::Agenda,
-            appointments: sample_appointments(),
-            next_id: 4,
+            role: Role::Clinician,
+            store,
+            key,
+            next_appt_id: 4,
+            next_client_id: 104,
         }
     }
 
@@ -120,33 +112,76 @@ impl PsyAppShell {
         cx.notify();
     }
 
+    fn toggle_role(&mut self, cx: &mut Context<Self>) {
+        self.role = match self.role {
+            Role::Clinician => Role::Reception,
+            Role::Reception => Role::Clinician,
+        };
+        cx.notify();
+    }
+
     fn cycle_status(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(appt) = self.appointments.iter_mut().find(|a| a.id == id) {
-            appt.status = appt.status.next();
-            cx.notify();
+        if let Ok(appts) = self.store.list_appointments(self.role) {
+            if let Some(mut appt) = appts.into_iter().find(|a| a.id == id) {
+                appt.status = appt.status.next();
+                let _ = self.store.upsert_appointment(self.role, appt);
+                cx.notify();
+            }
         }
     }
 
     fn repeat_last_weekly(&mut self, cx: &mut Context<Self>) {
-        let candidate = self
-            .appointments
-            .iter()
-            .rev()
-            .find(|a| a.recurrence != RecurrenceKind::None)
-            .copied()
-            .and_then(|a| a.next_occurrence(self.next_id));
-        if let Some(next) = candidate {
-            self.next_id += 1;
-            self.appointments.push(next);
-            cx.notify();
+        if let Ok(appts) = self.store.list_appointments(self.role) {
+            let candidate = appts
+                .into_iter()
+                .rev()
+                .find(|a| a.recurrence != RecurrenceKind::None)
+                .and_then(|a| a.next_occurrence(self.next_appt_id));
+            if let Some(next) = candidate {
+                self.next_appt_id += 1;
+                let _ = self.store.upsert_appointment(self.role, next);
+                cx.notify();
+            }
         }
     }
 
-    fn conflict_count(&self) -> usize {
+    fn add_demo_client(&mut self, cx: &mut Context<Self>) {
+        let id = self.next_client_id;
+        self.next_client_id += 1;
+        let client = ClientRecord {
+            id,
+            display_name: format!("Client #{id}"),
+            emergency_contact: "+55 11 90000-0000".into(),
+            active: true,
+        };
+        let _ = self.store.upsert_client(self.role, client);
+        cx.notify();
+    }
+
+    fn mark_payment_paid(&mut self, payment_id: u64, cx: &mut Context<Self>) {
+        if let Ok(payments) = self.store.list_payments(self.role) {
+            if let Some(mut p) = payments.into_iter().find(|p| p.id == payment_id) {
+                p.paid_cents = p.charged_cents;
+                let _ = self.store.upsert_payment(self.role, p);
+                cx.notify();
+            }
+        }
+    }
+
+    fn client_name(&self, client_id: u64) -> String {
+        self.store
+            .list_clients(self.role)
+            .ok()
+            .and_then(|list| list.into_iter().find(|c| c.id == client_id))
+            .map(|c| c.display_name)
+            .unwrap_or_else(|| format!("Client #{client_id}"))
+    }
+
+    fn conflict_count(appointments: &[Appointment]) -> usize {
         let mut count = 0;
-        for i in 0..self.appointments.len() {
-            for j in (i + 1)..self.appointments.len() {
-                if self.appointments[i].conflicts_with(self.appointments[j]) {
+        for i in 0..appointments.len() {
+            for j in (i + 1)..appointments.len() {
+                if appointments[i].conflicts_with(appointments[j]) {
                     count += 1;
                 }
             }
@@ -156,9 +191,12 @@ impl PsyAppShell {
 
     fn render_schedule(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let conflicts = self.conflict_count();
-        let total_scheduled = self
-            .appointments
+        let appointments = self
+            .store
+            .list_appointments(self.role)
+            .unwrap_or_default();
+        let conflicts = Self::conflict_count(&appointments);
+        let total_scheduled = appointments
             .iter()
             .filter(|a| a.status == AppointmentStatus::Scheduled)
             .count();
@@ -167,15 +205,10 @@ impl PsyAppShell {
             .justify_between()
             .items_center()
             .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{total_scheduled} scheduled · {conflicts} conflicts")),
-                    ),
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{total_scheduled} scheduled · {conflicts} conflicts")),
             )
             .child(
                 Button::new("schedule-repeat-next")
@@ -188,12 +221,10 @@ impl PsyAppShell {
                     })),
             );
 
-        let rows = v_flex().gap_2().children(self.appointments.iter().map(|&appt| {
-            let has_conflict = self
-                .appointments
-                .iter()
-                .any(|&other| appt.conflicts_with(other));
+        let rows = v_flex().gap_2().children(appointments.iter().map(|&appt| {
+            let has_conflict = appointments.iter().any(|&other| appt.conflicts_with(other));
             let appt_id = appt.id;
+            let client_label = self.client_name(appt.client_id);
 
             h_flex()
                 .justify_between()
@@ -239,8 +270,7 @@ impl PsyAppShell {
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
                                 .child(format!(
-                                    "Client #{} · {} · Calendar title: \"Appointment\"",
-                                    appt.client_id,
+                                    "{client_label} · {} · Calendar title: \"Appointment\"",
                                     format_cents(appt.fee_cents)
                                 )),
                         ),
@@ -262,6 +292,323 @@ impl PsyAppShell {
             .overflow_hidden()
             .child(toolbar)
             .child(rows)
+    }
+
+    fn render_clients(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let clients = self.store.list_clients(self.role).unwrap_or_default();
+
+        let toolbar = h_flex()
+            .justify_between()
+            .items_center()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("{} active clients (Tier 1)", clients.len())),
+            )
+            .child(
+                Button::new("clients-add-demo")
+                    .primary()
+                    .small()
+                    .icon(IconName::User)
+                    .label("Add client")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_demo_client(cx);
+                    })),
+            );
+
+        let rows = v_flex().gap_2().children(clients.into_iter().map(|client| {
+            h_flex()
+                .justify_between()
+                .items_center()
+                .p_3()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .child(format!("{} (#{})", client.display_name, client.id)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("Emergency contact: {}", client.emergency_contact)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(if client.active { "Active" } else { "Inactive" }),
+                )
+        }));
+
+        v_flex().flex_1().gap_4().child(toolbar).child(rows)
+    }
+
+    fn render_records(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        match self.store.list_clinical_notes(self.role) {
+            Err(_) => self.render_tier2_denied("Clinical progress notes (Tier 2)", cx),
+            Ok(notes) => {
+                let rows = v_flex().gap_2().children(notes.into_iter().map(|note| {
+                    let decrypted = self
+                        .key
+                        .decrypt(&note.envelope)
+                        .ok()
+                        .and_then(|buf| String::from_utf8(buf.to_vec()).ok())
+                        .unwrap_or_else(|| "<decryption failed>".into());
+                    let client_label = self.client_name(note.client_id);
+
+                    v_flex()
+                        .gap_1()
+                        .p_3()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_medium()
+                                        .child(format!("{client_label} · Note #{}", note.id)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format_epoch_utc(note.session_epoch)),
+                                ),
+                        )
+                        .child(div().text_sm().child(decrypted))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Encrypted envelope: {} bytes (ChaCha20-Poly1305)",
+                                    note.envelope.ciphertext.len()
+                                )),
+                        )
+                }));
+                v_flex().flex_1().gap_3().child(rows).into_any_element()
+            }
+        }
+    }
+
+    fn render_reports(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        match self.store.list_reports(self.role) {
+            Err(_) => self.render_tier2_denied("Immutable reports (Tier 2)", cx),
+            Ok(reports) => {
+                let rows = v_flex().gap_2().children(reports.into_iter().map(|report| {
+                    let client_label = self.client_name(report.client_id);
+                    v_flex()
+                        .gap_1()
+                        .p_3()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .child(div().text_sm().font_medium().child(report.title))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child("Immutable"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "{client_label} · {} · {} bytes encrypted",
+                                    format_epoch_utc(report.created_epoch),
+                                    report.envelope.ciphertext.len()
+                                )),
+                        )
+                }));
+                v_flex().flex_1().gap_3().child(rows).into_any_element()
+            }
+        }
+    }
+
+    fn render_billing(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let payments = self.store.list_payments(self.role).unwrap_or_default();
+        let total_charged: i64 = payments.iter().map(|p| p.charged_cents).sum();
+        let total_paid: i64 = payments.iter().map(|p| p.paid_cents).sum();
+        let total_due: i64 = payments.iter().map(|p| p.remaining_cents()).sum();
+
+        let summary = h_flex()
+            .gap_4()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .child(div().text_xs().child(format!("Charged: {}", format_cents(total_charged))))
+            .child(div().text_xs().child(format!("Paid: {}", format_cents(total_paid))))
+            .child(div().text_xs().child(format!("Balance due: {}", format_cents(total_due))));
+
+        let rows = v_flex().gap_2().children(payments.into_iter().map(|p| {
+            let due = p.remaining_cents();
+            let pid = p.id;
+            let client_label = self.client_name(p.client_id);
+
+            h_flex()
+                .justify_between()
+                .items_center()
+                .p_3()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .child(format!("{client_label} · Appt #{}", p.appointment_id)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "Charged {} · Paid {} · Due {}",
+                                    format_cents(p.charged_cents),
+                                    format_cents(p.paid_cents),
+                                    format_cents(due)
+                                )),
+                        ),
+                )
+                .when(due > 0, |el| {
+                    el.child(
+                        Button::new(("pay-btn", pid))
+                            .ghost()
+                            .small()
+                            .label("Mark paid")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.mark_payment_paid(pid, cx);
+                            })),
+                    )
+                })
+                .when(due == 0, |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Settled"),
+                    )
+                })
+        }));
+
+        v_flex().flex_1().gap_4().child(summary).child(rows)
+    }
+
+    fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .flex_1()
+            .gap_3()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_sm().font_medium().child("Active RBAC Role"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("Current: {}", role_label(self.role))),
+                            ),
+                    )
+                    .child(
+                        Button::new("settings-toggle-role")
+                            .primary()
+                            .small()
+                            .label("Switch role")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_role(cx);
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(div().text_sm().font_medium().child("Security & Topology"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Solo Mode · Zero-Knowledge · Argon2id + ChaCha20-Poly1305"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Google Calendar sync emits generic \"Appointment\" titles only."),
+                    ),
+            )
+    }
+
+    fn render_tier2_denied(&self, label: &str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .child(Icon::new(IconName::Settings).large())
+            .child(
+                div()
+                    .text_sm()
+                    .font_medium()
+                    .child(format!("Access Denied — {label}")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("Reception role cannot decrypt Tier 2 clinical data (Zero-Knowledge RBAC)."),
+            )
+            .child(
+                Button::new("unlock-clinician")
+                    .primary()
+                    .small()
+                    .label("Switch to Clinician role")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_role(cx);
+                    })),
+            )
+            .into_any_element()
     }
 }
 
@@ -309,31 +656,13 @@ impl Render for PsyAppShell {
             .child(primary_menu)
             .footer(footer_button);
 
-        let body: AnyElement = if active == NavSection::Agenda {
-            self.render_schedule(cx).into_any_element()
-        } else {
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .child(Icon::new(active.icon()).large())
-                .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .child(format!("{} — ready for implementation", active.label())),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("Select a module in the sidebar to navigate."),
-                )
-                .into_any_element()
+        let body: AnyElement = match active {
+            NavSection::Agenda => self.render_schedule(cx).into_any_element(),
+            NavSection::Clients => self.render_clients(cx).into_any_element(),
+            NavSection::Records => self.render_records(cx).into_any_element(),
+            NavSection::Reports => self.render_reports(cx).into_any_element(),
+            NavSection::Finance => self.render_billing(cx).into_any_element(),
+            NavSection::Settings => self.render_settings(cx).into_any_element(),
         };
 
         let content = v_flex()
@@ -369,7 +698,7 @@ impl Render for PsyAppShell {
                             .border_color(theme.border)
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Solo Mode · Zero-Knowledge"),
+                            .child(role_label(self.role)),
                     ),
             )
             .child(body);

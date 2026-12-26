@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/psyapp-core"]
+members = [".", "crates/psyapp-core", "crates/psyapp-storage"]
 
 [package]
 name = "psyapp-gpui"
@@ -10,3 +10,4 @@ edition = "2021"
 gpui-kit = "0.12"
 jiff = "0.2"
 psyapp-core = { path = "crates/psyapp-core" }
+psyapp-storage = { path = "crates/psyapp-storage" }
