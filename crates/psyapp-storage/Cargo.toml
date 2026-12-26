@@ -7,4 +7,8 @@ edition = "2021"
 psyapp-core = { path = "../psyapp-core" }
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher"] }
 zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

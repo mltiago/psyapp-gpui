@@ -9,6 +9,7 @@
 
 pub mod backup;
 pub mod crypto;
+pub mod sqlite;
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,7 @@ use psyapp_core::{
 
 pub use backup::{BACKUP_HEADER_LEN, BACKUP_MAGIC, BACKUP_SALT_LEN, open_backup, seal_backup};
 pub use crypto::{ClinicianKey, CryptoError, EncryptedEnvelope, KEY_LEN, NONCE_LEN};
+pub use sqlite::SqlCipherStore;
 
 /// Errors returned by repository operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub enum StoreError {
     AccessDenied,
     NotFound,
     AlreadyExists,
+    StorageIo,
+    InvalidKeyOrCorrupt,
     Crypto(CryptoError),
 }
 
@@ -445,6 +449,128 @@ mod tests {
         assert_eq!(
             open_backup(b"clinician-passphrase", &tampered).unwrap_err(),
             CryptoError::DecryptFailed
+        );
+    }
+
+    #[test]
+    fn sqlcipher_persists_on_disk_and_rejects_wrong_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("psyapp.db");
+        let db_key = [0xA5u8; KEY_LEN];
+        let wrong_key = [0x5Au8; KEY_LEN];
+        let cmk = ClinicianKey::from_bytes([0x42u8; KEY_LEN]);
+        let note_env = cmk
+            .encrypt([0x01u8; NONCE_LEN], b"Encrypted progress note on disk")
+            .expect("encrypt");
+        let report_env = cmk
+            .encrypt([0x02u8; NONCE_LEN], b"Immutable report on disk")
+            .expect("encrypt");
+
+        // Write and close DB.
+        {
+            let mut store = SqlCipherStore::open(&db_path, &db_key).expect("open sqlcipher");
+            store
+                .upsert_client(
+                    Role::Clinician,
+                    ClientRecord {
+                        id: 101,
+                        display_name: "Ana Costa".into(),
+                        emergency_contact: "+55 11 99999-0101".into(),
+                        active: true,
+                    },
+                )
+                .expect("upsert client");
+            store
+                .upsert_appointment(
+                    Role::Reception,
+                    Appointment {
+                        id: 1,
+                        client_id: 101,
+                        slot: TimeSlot::new(1_798_376_400, 1_798_379_400).expect("valid slot"),
+                        recurrence: RecurrenceKind::Weekly,
+                        status: AppointmentStatus::Scheduled,
+                        fee_cents: 18_000,
+                    },
+                )
+                .expect("upsert appt");
+            store
+                .store_clinical_note(
+                    Role::Clinician,
+                    ClinicalNoteRecord {
+                        id: 1,
+                        client_id: 101,
+                        session_epoch: 1_798_376_400,
+                        envelope: note_env.clone(),
+                    },
+                )
+                .expect("store note");
+            store
+                .store_report(
+                    Role::Clinician,
+                    ReportRecord {
+                        id: 1,
+                        client_id: 101,
+                        created_epoch: 1_798_376_400,
+                        title: "Initial Evaluation".into(),
+                        envelope: report_env.clone(),
+                    },
+                )
+                .expect("store report");
+            store
+                .upsert_payment(
+                    Role::Reception,
+                    PaymentRecord {
+                        id: 1,
+                        appointment_id: 1,
+                        client_id: 101,
+                        charged_cents: 18_000,
+                        paid_cents: 5_000,
+                    },
+                )
+                .expect("upsert payment");
+        }
+
+        // Wrong key must be rejected.
+        assert_eq!(
+            SqlCipherStore::open(&db_path, &wrong_key).err(),
+            Some(StoreError::InvalidKeyOrCorrupt)
+        );
+
+        // Reopen with the right key and verify everything persisted.
+        let mut reopened = SqlCipherStore::open(&db_path, &db_key).expect("reopen sqlcipher");
+        assert_eq!(reopened.list_clients(Role::Reception).unwrap().len(), 1);
+        assert_eq!(reopened.list_appointments(Role::Reception).unwrap().len(), 1);
+        let payments = reopened.list_payments(Role::Reception).unwrap();
+        assert_eq!(payments.len(), 1);
+        assert_eq!(payments[0].remaining_cents(), 13_000);
+
+        // Tier 2 RBAC enforced on disk too.
+        assert_eq!(
+            reopened.list_clinical_notes(Role::Reception),
+            Err(StoreError::AccessDenied)
+        );
+        assert_eq!(
+            reopened.list_reports(Role::Reception),
+            Err(StoreError::AccessDenied)
+        );
+
+        // Clinician decrypts persisted Tier 2 note.
+        let notes = reopened.list_clinical_notes(Role::Clinician).unwrap();
+        assert_eq!(notes.len(), 1);
+        let pt = cmk.decrypt(&notes[0].envelope).expect("decrypt");
+        assert_eq!(pt.as_slice(), b"Encrypted progress note on disk");
+
+        // Immutable report cannot be overwritten on disk.
+        let dup = ReportRecord {
+            id: 1,
+            client_id: 101,
+            created_epoch: 0,
+            title: "Overwrite attempt".into(),
+            envelope: report_env,
+        };
+        assert_eq!(
+            reopened.store_report(Role::Clinician, dup),
+            Err(StoreError::AlreadyExists)
         );
     }
 }
