@@ -39,8 +39,12 @@ build_deps = core_toml.get("build-dependencies", {})
 if normal_deps or build_deps:
     failures.append(f"psyapp-core must have zero normal/build dependencies (found: {normal_deps}, {build_deps})")
 
-# 2. #![forbid(unsafe_code)] must remain present in psyapp-core and psyapp-storage.
-for crate_lib in ["crates/psyapp-core/src/lib.rs", "crates/psyapp-storage/src/lib.rs"]:
+# 2. #![forbid(unsafe_code)] must remain present in psyapp-core, psyapp-storage, and psyapp-docs.
+for crate_lib in [
+    "crates/psyapp-core/src/lib.rs",
+    "crates/psyapp-storage/src/lib.rs",
+    "crates/psyapp-docs/src/lib.rs",
+]:
     text = (root / crate_lib).read_text(encoding="utf-8")
     if "#![forbid(unsafe_code)]" not in text:
         failures.append(f"{crate_lib} must declare #![forbid(unsafe_code)]")
@@ -51,6 +55,7 @@ for manifest in [
     root / "Cargo.toml",
     root / "crates/psyapp-core/Cargo.toml",
     root / "crates/psyapp-storage/Cargo.toml",
+    root / "crates/psyapp-docs/Cargo.toml",
 ]:
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     deps = set(data.get("dependencies", {}).keys()) | set(data.get("build-dependencies", {}).keys())
@@ -122,15 +127,15 @@ if failures:
 print("OK: MIR isolation, forbid(unsafe_code), zero WebView deps, zero suppressions/bypasses, and ICM check.md passed")
 PY
 
-echo "==> [3/5] Unit & property tests (psyapp-core, psyapp-storage)"
+echo "==> [3/5] Unit & property tests (psyapp-core, psyapp-storage, psyapp-docs)"
 if command -v cargo-nextest >/dev/null 2>&1; then
-  cargo nextest run -p psyapp-core -p psyapp-storage
+  cargo nextest run -p psyapp-core -p psyapp-storage -p psyapp-docs
 else
-  cargo test -p psyapp-core -p psyapp-storage
+  cargo test -p psyapp-core -p psyapp-storage -p psyapp-docs
 fi
 
-echo "==> [4/5] Clippy static analysis (psyapp-core, psyapp-storage)"
-cargo clippy -p psyapp-core -p psyapp-storage --all-targets -- -D warnings
+echo "==> [4/5] Clippy static analysis (psyapp-core, psyapp-storage, psyapp-docs)"
+cargo clippy -p psyapp-core -p psyapp-storage -p psyapp-docs --all-targets -- -D warnings
 
 echo "==> [5/5] Google Anneal formal verification"
 if command -v cargo-anneal >/dev/null 2>&1; then

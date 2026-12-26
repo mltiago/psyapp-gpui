@@ -5497,12 +5497,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "psyapp-docs"
+version = "0.1.0"
+dependencies = [
+ "psyapp-core",
+]
+
+[[package]]
 name = "psyapp-gpui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "jiff 0.2.46",
  "psyapp-core",
+ "psyapp-docs",
  "psyapp-storage",
 ]
 

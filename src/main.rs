@@ -1,14 +1,18 @@
+mod i18n;
+
 use gpui_kit::base::StyledExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::sidebar::{Sidebar, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{h_flex, v_flex, Icon, IconName};
 use gpui_kit::component::{ActiveTheme, Root, Sizable, TitleBar};
 use gpui_kit::*;
+use i18n::{Language, next_region};
 use jiff::Timestamp;
-use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, Role, TimeSlot};
+use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, RegionProfile, Role, TimeSlot};
 use psyapp_storage::{
-    ClinicianKey, ClientRecord, ClinicalNoteRecord, NONCE_LEN, PaymentRecord, PracticeStore,
-    ReportRecord, SqlCipherStore, derive_workspace_keys,
+    AuditAction, BACKUP_SALT_LEN, ClinicianKey, ClientRecord, ClinicalNoteRecord, KeyVault,
+    MemoryVault, NONCE_LEN, PaymentRecord, PracticeStore, ReportRecord, SqlCipherStore,
+    derive_workspace_keys, open_backup, seal_backup,
 };
 use std::path::PathBuf;
 
@@ -237,11 +241,15 @@ const PROTOTYPE_SALT: &[u8] = b"psyapp-local-salt-v1";
 struct PsyAppShell {
     active: NavSection,
     role: Role,
+    language: Language,
+    region: RegionProfile,
     store: Option<SqlCipherStore>,
     key: Option<ClinicianKey>,
+    vault: MemoryVault,
     db_path: PathBuf,
     passphrase_hint: &'static str,
     auth_error: Option<String>,
+    backup_status: Option<String>,
     next_appt_id: u64,
     next_client_id: u64,
 }
@@ -251,14 +259,22 @@ impl PsyAppShell {
         Self {
             active: NavSection::Agenda,
             role: Role::Clinician,
+            language: Language::PtBr,
+            region: RegionProfile::BrCfpLgpd,
             store: None,
             key: None,
+            vault: MemoryVault::new(),
             db_path: default_db_path(),
             passphrase_hint: "psyapp-demo-passphrase",
             auth_error: None,
+            backup_status: None,
             next_appt_id: 1,
             next_client_id: 101,
         }
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        self.db_path.with_extension("psyapp-backup")
     }
 
     fn unlock(&mut self, passphrase: &[u8], cx: &mut Context<Self>) {
@@ -282,6 +298,14 @@ impl PsyAppShell {
         };
 
         seed_if_empty(&mut store, &cmk);
+        let _ = self.vault.store_db_key("solo", &db_key);
+        let _ = store.record_audit_event(
+            Timestamp::now().as_second(),
+            self.role,
+            AuditAction::WorkspaceUnlocked,
+            0,
+        );
+
         self.next_appt_id = store
             .list_appointments(Role::Clinician)
             .unwrap_or_default()
@@ -305,10 +329,89 @@ impl PsyAppShell {
     }
 
     fn lock(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = self.store.as_mut() {
+            let _ = store.record_audit_event(
+                Timestamp::now().as_second(),
+                self.role,
+                AuditAction::WorkspaceLocked,
+                0,
+            );
+        }
+        let _ = self.vault.delete_db_key("solo");
         // Dropping SqlCipherStore closes SQLite; dropping ClinicianKey zeroizes memory.
         self.store = None;
         self.key = None;
         self.auth_error = None;
+        cx.notify();
+    }
+
+    fn toggle_language(&mut self, cx: &mut Context<Self>) {
+        self.language = self.language.next();
+        cx.notify();
+    }
+
+    fn cycle_region(&mut self, cx: &mut Context<Self>) {
+        self.region = next_region(self.region);
+        cx.notify();
+    }
+
+    fn export_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        let clients = store.list_clients(self.role).unwrap_or_default().len();
+        let appts = store.list_appointments(self.role).unwrap_or_default().len();
+        let payments = store.list_payments(self.role).unwrap_or_default().len();
+        let payload = format!(
+            "{{\"region\":\"{}\",\"clients\":{clients},\"appointments\":{appts},\"payments\":{payments}}}",
+            self.region.code()
+        );
+        let salt = [0x11u8; BACKUP_SALT_LEN];
+        let nonce = [0x22u8; NONCE_LEN];
+        match seal_backup(self.passphrase_hint.as_bytes(), salt, nonce, payload.as_bytes()) {
+            Ok(blob) => {
+                let path = self.backup_path();
+                if std::fs::write(&path, &blob).is_ok() {
+                    let _ = store.record_audit_event(
+                        Timestamp::now().as_second(),
+                        self.role,
+                        AuditAction::BackupExported,
+                        blob.len() as u64,
+                    );
+                    self.backup_status = Some(format!("Backup saved ({} bytes)", blob.len()));
+                } else {
+                    self.backup_status = Some("Failed to write backup file.".into());
+                }
+            }
+            Err(_) => {
+                self.backup_status = Some("Failed to encrypt backup.".into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn verify_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        let path = self.backup_path();
+        match std::fs::read(&path)
+            .ok()
+            .and_then(|blob| open_backup(self.passphrase_hint.as_bytes(), &blob).ok())
+        {
+            Some(plain) => {
+                let _ = store.record_audit_event(
+                    Timestamp::now().as_second(),
+                    self.role,
+                    AuditAction::BackupRestored,
+                    plain.len() as u64,
+                );
+                self.backup_status = Some(format!("Backup verified ({} bytes decrypted)", plain.len()));
+            }
+            None => {
+                self.backup_status = Some("No valid backup found to verify.".into());
+            }
+        }
         cx.notify();
     }
 
@@ -840,6 +943,100 @@ impl PsyAppShell {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.lock(cx);
                             })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_sm().font_medium().child("Language & Region Profile"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!(
+                                        "{} · {} ({}, {}y retention)",
+                                        self.language.label(),
+                                        self.region.code(),
+                                        self.region.currency_code(),
+                                        self.region.min_retention_years()
+                                    )),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("settings-toggle-lang")
+                                    .ghost()
+                                    .small()
+                                    .label("Switch language")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_language(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("settings-cycle-region")
+                                    .ghost()
+                                    .small()
+                                    .label("Switch region")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cycle_region(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_sm().font_medium().child("Encrypted Backup (.psyapp-backup)"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(
+                                        self.backup_status
+                                            .clone()
+                                            .unwrap_or_else(|| "No backup run in this session.".into()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("settings-export-backup")
+                                    .primary()
+                                    .small()
+                                    .label("Export backup")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_backup(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("settings-verify-backup")
+                                    .ghost()
+                                    .small()
+                                    .label("Verify restore")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.verify_backup(cx);
+                                    })),
+                            ),
                     ),
             )
     }
