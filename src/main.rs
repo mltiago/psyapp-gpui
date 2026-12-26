@@ -6,7 +6,11 @@ use gpui_kit::component::{ActiveTheme, Root, Sizable, TitleBar};
 use gpui_kit::*;
 use jiff::Timestamp;
 use psyapp_core::{Appointment, AppointmentStatus, RecurrenceKind, Role, TimeSlot};
-use psyapp_storage::{ClinicianKey, ClientRecord, KEY_LEN, MemoryStore, PracticeStore};
+use psyapp_storage::{
+    ClinicianKey, ClientRecord, ClinicalNoteRecord, KEY_LEN, NONCE_LEN, PaymentRecord,
+    PracticeStore, ReportRecord, SqlCipherStore,
+};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NavSection {
@@ -84,26 +88,194 @@ fn role_label(role: Role) -> &'static str {
     }
 }
 
+fn default_db_path() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME") {
+        let dir = PathBuf::from(home).join(".local").join("share").join("psyapp");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("psyapp.db")
+    } else {
+        PathBuf::from("psyapp.db")
+    }
+}
+
+fn seed_if_empty(store: &mut SqlCipherStore, key: &ClinicianKey) {
+    if !store
+        .list_clients(Role::Clinician)
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return;
+    }
+
+    let base = 1_798_376_400_i64; // 2026-12-27 13:00 UTC
+
+    for client in [
+        ClientRecord {
+            id: 101,
+            display_name: "Ana Costa".into(),
+            emergency_contact: "+55 11 99999-0101".into(),
+            active: true,
+        },
+        ClientRecord {
+            id: 102,
+            display_name: "Bruno Lima".into(),
+            emergency_contact: "+55 21 98888-0202".into(),
+            active: true,
+        },
+        ClientRecord {
+            id: 103,
+            display_name: "Clara Souza".into(),
+            emergency_contact: "+55 31 97777-0303".into(),
+            active: true,
+        },
+    ] {
+        let _ = store.upsert_client(Role::Clinician, client);
+    }
+
+    for appt in [
+        Appointment {
+            id: 1,
+            client_id: 101,
+            slot: TimeSlot::new(base, base + 3_000).expect("valid slot"),
+            recurrence: RecurrenceKind::Weekly,
+            status: AppointmentStatus::Scheduled,
+            fee_cents: 18_000,
+        },
+        Appointment {
+            id: 2,
+            client_id: 102,
+            slot: TimeSlot::new(base + 3_600, base + 6_600).expect("valid slot"),
+            recurrence: RecurrenceKind::Biweekly,
+            status: AppointmentStatus::Scheduled,
+            fee_cents: 20_000,
+        },
+        Appointment {
+            id: 3,
+            client_id: 103,
+            slot: TimeSlot::new(base + 7_200, base + 10_200).expect("valid slot"),
+            recurrence: RecurrenceKind::None,
+            status: AppointmentStatus::Completed,
+            fee_cents: 15_000,
+        },
+    ] {
+        let _ = store.upsert_appointment(Role::Clinician, appt);
+    }
+
+    if let Ok(note1) = key.encrypt(
+        [1u8; NONCE_LEN],
+        b"Session #14: improved sleep hygiene, practicing cognitive reframing.",
+    ) {
+        let _ = store.store_clinical_note(
+            Role::Clinician,
+            ClinicalNoteRecord {
+                id: 1,
+                client_id: 101,
+                session_epoch: base - 7 * 86_400,
+                envelope: note1,
+            },
+        );
+    }
+    if let Ok(note2) = key.encrypt(
+        [2u8; NONCE_LEN],
+        b"Session #08: reviewed work boundaries and weekly grounding exercises.",
+    ) {
+        let _ = store.store_clinical_note(
+            Role::Clinician,
+            ClinicalNoteRecord {
+                id: 2,
+                client_id: 102,
+                session_epoch: base - 14 * 86_400,
+                envelope: note2,
+            },
+        );
+    }
+    if let Ok(report1) = key.encrypt(
+        [3u8; NONCE_LEN],
+        b"Psychological Evaluation Summary (v1) - Immutable signed record.",
+    ) {
+        let _ = store.store_report(
+            Role::Clinician,
+            ReportRecord {
+                id: 1,
+                client_id: 101,
+                created_epoch: base - 30 * 86_400,
+                title: "Initial Evaluation Report".into(),
+                envelope: report1,
+            },
+        );
+    }
+
+    for payment in [
+        PaymentRecord {
+            id: 1,
+            appointment_id: 1,
+            client_id: 101,
+            charged_cents: 18_000,
+            paid_cents: 0,
+        },
+        PaymentRecord {
+            id: 2,
+            appointment_id: 2,
+            client_id: 102,
+            charged_cents: 20_000,
+            paid_cents: 10_000,
+        },
+        PaymentRecord {
+            id: 3,
+            appointment_id: 3,
+            client_id: 103,
+            charged_cents: 15_000,
+            paid_cents: 15_000,
+        },
+    ] {
+        let _ = store.upsert_payment(Role::Clinician, payment);
+    }
+}
+
 struct PsyAppShell {
     active: NavSection,
     role: Role,
-    store: MemoryStore,
+    store: SqlCipherStore,
     key: ClinicianKey,
+    db_path: PathBuf,
     next_appt_id: u64,
     next_client_id: u64,
 }
 
 impl PsyAppShell {
     fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        // Prototype keys: replaced by OS keyring + Argon2id passphrase prompt in the next step.
+        let db_key = [0xA5; KEY_LEN];
         let key = ClinicianKey::from_bytes([0x42; KEY_LEN]);
-        let store = MemoryStore::with_demo_data(&key).expect("seed demo workspace");
+        let db_path = default_db_path();
+        let mut store = SqlCipherStore::open(&db_path, &db_key).expect("open SQLCipher database");
+        seed_if_empty(&mut store, &key);
+
+        let next_appt_id = store
+            .list_appointments(Role::Clinician)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let next_client_id = store
+            .list_clients(Role::Clinician)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.id)
+            .max()
+            .unwrap_or(100)
+            + 1;
+
         Self {
             active: NavSection::Agenda,
             role: Role::Clinician,
             store,
             key,
-            next_appt_id: 4,
-            next_client_id: 104,
+            db_path,
+            next_appt_id,
+            next_client_id,
         }
     }
 
@@ -565,13 +737,21 @@ impl PsyAppShell {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Solo Mode · Zero-Knowledge · Argon2id + ChaCha20-Poly1305"),
+                            .child(format!(
+                                "Solo Mode · SQLCipher (AES-256) · Argon2id + ChaCha20-Poly1305"
+                            )),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("Google Calendar sync emits generic \"Appointment\" titles only."),
+                            .child(format!("Database: {}", self.db_path.display())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Google & Outlook Calendar: anonymous or initials only."),
                     ),
             )
     }
