@@ -16,7 +16,12 @@ psyapp-gpui (root binary — gpui-kit UI & application shell)
 ### Architectural Boundaries (Non-Negotiable)
 1. **Zero WebView / Browser Runtimes:** No `webview`, `wry`, `tauri`, `cef`, or headless browser dependencies anywhere in the workspace.
 2. **Pure Core (`crates/psyapp-core`):** Zero normal or build dependencies, zero async runtimes, zero FFI, zero UI crates. All timestamps cross the core boundary as integer Unix epochs (`i64`); all money crosses as integer cents (`i64`). See [anneal-verification.md](anneal-verification.md).
-3. **UI Boundary:** `gpui-kit` views communicate exclusively through repository/service traits — never directly with SQLite, OS keyring, or HTTP.
+3. **UI Boundary:** UI views communicate exclusively through repository/service traits (`PracticeStore`) — never directly with SQLite, OS keyring, or HTTP.
+
+### Multi-Platform & Multi-Screen Targets
+- **Shared Core & Storage:** `psyapp-core` and `psyapp-storage` remain 100% UI-agnostic across all 5 target platforms (Windows, macOS, Linux Wayland, Android, iOS).
+- **Desktop (Primary):** `gpui-kit` on Windows, macOS, and Linux (Wayland), using responsive Taffy Flexbox layouts (multi-pane on wide screens, collapsible navigation on narrow windows).
+- **Mobile (Android & iOS):** Track `gpui_ios` (experimental official backend) and `gpui-mobile` (community `gpui::Platform` backend for iOS Metal / Android Vulkan) as the primary pure-Rust path. Retain native UI (`Kotlin/Compose`, `Swift/SwiftUI`) via `UniFFI` as the production fallback if GPUI mobile is not yet mature at release time.
 
 ## 2. Core Stack (Reconciled)
 
@@ -44,6 +49,7 @@ Full crate matrix and feature flags live in [complementary-stack.md](complementa
 - **Zero-Knowledge Backup & Recovery:** Single-file encrypted export (`.psyapp-backup` via `Argon2id` + `ChaCha20-Poly1305`) safe for USB drives or consumer cloud storage, paired with a printable paper Recovery Kit.
 - **Biometric Unlock (Optional):** OS-native fingerprint/face unlock (Touch ID, Windows Hello, `fprintd`) only unlocks the key stored in the OS vault (`keyring`) for daily convenience; it never replaces the master passphrase or Recovery Kit.
 - **Post-Quantum Readiness:** At-rest encryption (`SQLCipher` AES-256, `ChaCha20-Poly1305` 256-bit, `Argon2id`) is already quantum-resistant (symmetric 256-bit / memory-hard KDF). For future Server Mode key exchange and sync, use hybrid post-quantum cryptography (`ML-KEM-768` + `X25519`) and NIST-standard signatures (`ML-DSA`) to mitigate "harvest now, decrypt later" attacks.
+- **Screen & Input Privacy:** Enable OS-native capture protection where supported (`WDA_EXCLUDEFROMCAPTURE` on Windows, `NSWindow.sharingType = .none` on macOS, `FLAG_SECURE` on Android, background blur overlay on iOS, Wayland isolation on Linux), inactivity auto-lock, and clipboard auto-clear for copied clinical text. Key/plaintext buffers are cleared in memory via `zeroize`.
 
 ## 5. Domain Scope (v1) & Modularity
 
